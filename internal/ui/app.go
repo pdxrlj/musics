@@ -1,0 +1,1257 @@
+package ui
+
+import (
+	"context"
+	"image"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/guohuiyuan/music-lib/model"
+
+	"music_demo/internal/catalog"
+	"music_demo/internal/media"
+	"music_demo/internal/store"
+)
+
+// Tab 是顶部的四个功能页。
+type Tab int
+
+const (
+	TabSearch Tab = iota
+	TabRank
+	TabHistory
+	TabFavorites
+)
+
+var tabTitles = []string{"搜索", "排行", "历史", "收藏"}
+
+// App 是 bubbletea 的根 Model。
+type App struct {
+	cat    *catalog.Catalog
+	store  *store.Store
+	player *media.Player
+	queue  *catalog.Queue
+
+	sources     []*catalog.Source
+	rankSources []*catalog.Source
+
+	width     int
+	height    int
+	tab       Tab
+	showHelp  bool
+	showError bool
+
+	search  searchPane
+	rank    rankPane
+	history libraryPane
+	favs    libraryPane
+	detail  detailPane
+	picker  sourcePicker
+	now     nowPane
+
+	favorites    map[string]bool
+	lyricsCache  map[string]string
+	coverImages  map[string]image.Image // 已解码的专辑封面
+	coverLines   map[string][]string    // 渲染好的封面字符画，键含尺寸
+	coverTried   map[string]bool        // 已尝试过取图，失败的不要重复请求
+	coverDir     string                 // 封面磁盘缓存目录
+	coverOff     bool                   // 关掉真实封面，只用按来源生成的字符封面
+	needRankHint bool
+	mouse        mouseState
+	anim         int
+	nowBar       barHit     // 播放页进度条的屏幕位置，每帧重新登记
+	bottomBar    barHit     // 底部播放条进度行的屏幕位置
+	drag         *dragState // 正在拖动进度条时的会话状态
+	tabStack     []Tab      // 标签页来路，供 esc 回退
+	escAt        time.Time  // 上一次在根层按 esc 的时间，用于二次确认退出
+
+	noticeText string
+	noticeAt   time.Time
+	lastErr    string
+	lastSwap   string
+	finishedKy string
+
+	// status 是渲染前抓取的播放状态快照，一帧内只取一次。
+	status media.Status
+}
+
+// New 组装 UI 状态。
+func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
+	input := textinput.New()
+	input.Prompt = "› "
+	input.Placeholder = "输入歌名 / 歌手，回车搜索"
+	input.CharLimit = 64
+
+	sources := cat.Sources()
+	var rankSources []*catalog.Source
+	for _, src := range sources {
+		if src.HasRanking() {
+			rankSources = append(rankSources, src)
+		}
+	}
+
+	// 首次使用需要引导用户去排行榜。
+	needRankHint := true
+	if st != nil {
+		needRankHint = st.Setting("hint_rank") != "1"
+	}
+
+	return &App{
+		cat:          cat,
+		store:        st,
+		player:       player,
+		queue:        &catalog.Queue{},
+		sources:      sources,
+		rankSources:  rankSources,
+		search:       searchPane{input: input, sourceIdx: -1},
+		history:      libraryPane{kind: kindHistory},
+		favs:         libraryPane{kind: kindFavorites},
+		favorites:    map[string]bool{},
+		lyricsCache:  map[string]string{},
+		coverImages:  map[string]image.Image{},
+		coverLines:   map[string][]string{},
+		coverTried:   map[string]bool{},
+		coverDir:     coverCacheDir(st),
+		needRankHint: needRankHint,
+	}
+}
+
+// Init 载入本地数据并启动定时刷新。
+func (a *App) Init() tea.Cmd {
+	if msg := a.player.AudioError(); msg != "" {
+		a.setNotice("音频设备不可用: " + msg)
+	}
+	return tea.Batch(
+		textinput.Blink,
+		tickCmd(),
+		a.loadFavoritesCmd(),
+		a.loadLibraryCmd(kindHistory),
+		a.loadLibraryCmd(kindFavorites),
+	)
+}
+
+func tickCmd() tea.Cmd {
+	return tickCmdAfter(250 * time.Millisecond)
+}
+
+// tickCmdAfter 用指定间隔安排下一次刷新。
+func tickCmdAfter(d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+// Update 处理窗口事件、按键与各类异步结果。
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.width = msg.Width
+		a.height = msg.Height
+		a.search.input.Width = clampInt(msg.Width-28, 20, 64)
+		// 尺寸变化后旧画面的行会错位，不清屏会留下上一帧的残留。
+		return a, tea.ClearScreen
+	case tea.KeyMsg:
+		return a.handleKey(msg)
+	case tea.MouseMsg:
+		return a.handleMouse(msg)
+	case tickMsg:
+		return a.handleTick()
+	case lyricsMsg:
+		return a.onLyrics(msg)
+	case searchDoneMsg:
+		return a.onSearchDone(msg)
+	case rankListsMsg:
+		return a.onRankLists(msg)
+	case rankSongsMsg:
+		return a.onRankSongs(msg)
+	case libraryMsg:
+		return a.onLibrary(msg)
+	case favoriteKeysMsg:
+		if msg.err == nil && msg.keys != nil {
+			a.favorites = msg.keys
+		}
+		return a, nil
+	case favoriteToggledMsg:
+		return a.onFavoriteToggled(msg)
+	case coverMsg:
+		if msg.img != nil {
+			// 图片缓存超过上限时整体清空（磁盘缓存不受影响）。
+			if len(a.coverImages) >= coverImageLimit {
+				a.coverImages = map[string]image.Image{}
+				a.coverLines = map[string][]string{}
+			}
+			a.coverImages[msg.key] = msg.img
+		}
+		return a, nil
+	case opDoneMsg:
+		if msg.err != nil {
+			a.setNotice(msg.err.Error())
+		} else if msg.text != "" {
+			a.setNotice(msg.text)
+		}
+		return a, nil
+	}
+
+	if a.search.focus {
+		var cmd tea.Cmd
+		a.search.input, cmd = a.search.input.Update(msg)
+		return a, cmd
+	}
+	return a, nil
+}
+
+func (a *App) handleTick() (tea.Model, tea.Cmd) {
+	a.anim++
+	st := a.player.Status()
+	// 切歌后播放页跟着换歌并重新拉歌词。
+	lyricCmd := a.syncNowSong(st)
+	// 详情页的歌词也跟着进度走。
+	a.syncDetailFollow(st)
+	// 播放页/详情页开着时提高帧率，粒子才顺得起来；其余页面保持 250ms。
+	next := func() tea.Cmd {
+		d := 250 * time.Millisecond
+		if (a.now.open || a.detail.open) && (st.State == media.StatePlaying || st.State == media.StatePaused) {
+			d = 120 * time.Millisecond
+		}
+		return tea.Batch(tickCmdAfter(d), lyricCmd)
+	}
+
+	if st.State == media.StateError && st.Message != "" && st.Message != a.lastErr {
+		a.lastErr = st.Message
+		a.setNotice("播放失败: " + st.Message)
+	}
+	// 原版本不可播、播放器自动换版本时提示用户。
+	if st.Swap != a.lastSwap {
+		a.lastSwap = st.Swap
+		if st.Swap != "" {
+			a.setNotice(st.Swap)
+		}
+	}
+	if st.State == media.StatePlaying {
+		a.lastErr = ""
+	}
+	if st.State == media.StateFinished && st.Song != nil {
+		key := st.Song.Key()
+		if a.finishedKy == key {
+			return a, next()
+		}
+		a.finishedKy = key
+		if a.queue.Len() <= 1 {
+			a.setNotice("播放结束")
+			return a, next()
+		}
+		if song, ok := a.queue.Next(); ok {
+			return a, a.startPlay(song)
+		}
+	} else {
+		a.finishedKy = ""
+	}
+	return a, next()
+}
+
+func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if key != "esc" {
+		// 连续两次 esc 才确认退出，按其它键会重置。
+		a.escAt = time.Time{}
+	}
+
+	if key == "ctrl+c" {
+		return a, tea.Quit
+	}
+	if a.picker.open {
+		return a, a.handlePickerKey(key)
+	}
+	if a.now.open {
+		return a, a.handleNowKey(key)
+	}
+	if a.detail.open {
+		return a, a.handleDetailKey(key)
+	}
+	if a.showError {
+		switch key {
+		case "esc", "e", "q":
+			a.showError = false
+		}
+		return a, nil
+	}
+	if a.showHelp {
+		switch key {
+		case "?", "esc", "q":
+			a.showHelp = false
+		}
+		return a, nil
+	}
+	if a.tab == TabSearch && a.search.focus {
+		return a.handleSearchInput(key, msg)
+	}
+
+	switch key {
+	case "q":
+		return a, tea.Quit
+	case "ctrl+l":
+		// 画面被外部输出弄脏时清屏重绘。
+		a.setNotice("已重绘界面")
+		return a, tea.ClearScreen
+	case "?":
+		a.showHelp = true
+	case "i":
+		return a, a.openDetailCmd()
+	case "v":
+		return a, a.openNowPlaying()
+	case "e":
+		if a.lastErr == "" {
+			a.setNotice("当前没有播放错误记录")
+		} else {
+			a.showError = true
+		}
+	case "o":
+		return a, a.cycleSortCmd(false)
+	case "O":
+		return a, a.cycleSortCmd(true)
+	case "esc":
+		return a, a.handleEscape()
+	case "/":
+		cmd := a.switchTab(TabSearch)
+		a.search.focus = true
+		a.escAt = time.Time{}
+		return a, tea.Batch(cmd, a.search.input.Focus())
+	case "tab":
+		return a, a.switchTab(Tab((int(a.tab) + 1) % len(tabTitles)))
+	case "shift+tab":
+		return a, a.switchTab(Tab((int(a.tab) + len(tabTitles) - 1) % len(tabTitles)))
+	case "1", "2", "3", "4":
+		return a, a.switchTab(Tab(int(key[0] - '1')))
+	case "j", "down":
+		return a, a.moveCursor(1)
+	case "k", "up":
+		return a, a.moveCursor(-1)
+	case "g", "home":
+		a.jumpTop()
+	case "G", "end":
+		a.jumpBottom()
+	case "pgdown", "ctrl+d":
+		return a, a.moveCursor(a.listRows() / 2)
+	case "pgup", "ctrl+u":
+		return a, a.moveCursor(-a.listRows() / 2)
+	case "enter":
+		return a, a.enterPressed()
+	case " ", "space":
+		a.player.Toggle()
+	case "n":
+		return a, a.playNext()
+	case "p":
+		return a, a.playPrev()
+	case "[":
+		a.seekBy(-5 * time.Second)
+	case "]":
+		a.seekBy(5 * time.Second)
+	case "-", "_":
+		a.changeVolume(-0.05)
+	case "=", "+":
+		a.changeVolume(0.05)
+	case "f":
+		return a, a.toggleFavoriteCmd()
+	case "a":
+		return a, a.appendQueueCmd()
+	case "A":
+		return a, a.playSelection(true)
+	case "d":
+		return a, a.deleteCmd()
+	case "c":
+		return a, a.clearCmd()
+	case "r":
+		return a, a.reloadCmd()
+	case "s":
+		a.openSourcePicker()
+	case "left":
+		if a.tab == TabRank {
+			a.rank.focus = 0
+		} else {
+			a.seekBy(-5 * time.Second)
+		}
+	case "right":
+		if a.tab == TabRank {
+			a.rank.focus = 1
+		} else {
+			a.seekBy(5 * time.Second)
+		}
+	}
+	return a, nil
+}
+
+func (a *App) handleSearchInput(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key {
+	case "esc":
+		a.search.focus = false
+		a.search.input.Blur()
+		a.escAt = time.Time{}
+		a.setNotice("已退出输入 · / 重新输入 · j/k 选歌 · esc 再按一次回退")
+		return a, nil
+	case "enter":
+		a.search.focus = false
+		a.search.input.Blur()
+		return a, a.runSearchCmd()
+	case "tab":
+		a.search.focus = false
+		a.search.input.Blur()
+		return a, a.switchTab(TabRank)
+	}
+	var cmd tea.Cmd
+	a.search.input, cmd = a.search.input.Update(msg)
+	return a, cmd
+}
+
+// ---- 标签页切换与返回 ----
+
+// switchTab 切换标签页，并记下来路供 esc 回退。
+func (a *App) switchTab(t Tab) tea.Cmd {
+	if t == a.tab {
+		return a.ensureTabLoaded()
+	}
+	if len(a.tabStack) >= 8 {
+		a.tabStack = a.tabStack[1:]
+	}
+	a.tabStack = append(a.tabStack, a.tab)
+	a.tab = t
+	a.escAt = time.Time{}
+	return a.ensureTabLoaded()
+}
+
+// goBackTab 回退到上一个标签页；没有可回退的来路时返回 false。
+func (a *App) goBackTab() (tea.Cmd, bool) {
+	for len(a.tabStack) > 0 {
+		last := a.tabStack[len(a.tabStack)-1]
+		a.tabStack = a.tabStack[:len(a.tabStack)-1]
+		if last == a.tab {
+			continue
+		}
+		a.tab = last
+		a.escAt = time.Time{}
+		return a.ensureTabLoaded(), true
+	}
+	return nil, false
+}
+
+// handleEscape 逐级返回上一个标签页；已在最外层时连按两次退出。
+func (a *App) handleEscape() tea.Cmd {
+	if cmd, ok := a.goBackTab(); ok {
+		a.setNotice("已返回「" + tabTitles[int(a.tab)] + "」 · esc 再退一步，q 退出")
+		return cmd
+	}
+	if !a.escAt.IsZero() && time.Since(a.escAt) < 2*time.Second {
+		a.escAt = time.Time{}
+		return tea.Quit
+	}
+	a.escAt = time.Now()
+	a.setNotice("再按一次 esc 退出播放器（或直接按 q / ctrl+c）")
+	return nil
+}
+
+// ---- 光标与选择 ----
+
+func (a *App) activeList() *songList {
+	switch a.tab {
+	case TabSearch:
+		return &a.search.list
+	case TabHistory:
+		return &a.history.list
+	case TabFavorites:
+		return &a.favs.list
+	case TabRank:
+		if a.rank.focus == 0 {
+			return nil
+		}
+		return &a.rank.songs
+	}
+	return nil
+}
+
+func (a *App) moveCursor(delta int) tea.Cmd {
+	if a.tab == TabRank && a.rank.focus == 0 {
+		if len(a.rank.lists) == 0 {
+			return nil
+		}
+		a.rank.listSel = clampInt(a.rank.listSel+delta, 0, len(a.rank.lists)-1)
+		a.rank.rankWindow(a.listRows())
+		return a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
+	}
+	if list := a.activeList(); list != nil {
+		list.Move(delta, a.listRows())
+	}
+	return nil
+}
+
+func (a *App) jumpTop() {
+	if a.tab == TabRank && a.rank.focus == 0 {
+		a.rank.listSel = 0
+		if len(a.rank.lists) > 0 {
+			_ = a.loadRankSongsCmd(a.rank.lists[0])
+		}
+		return
+	}
+	if list := a.activeList(); list != nil {
+		list.MoveTop()
+	}
+}
+
+func (a *App) jumpBottom() {
+	if a.tab == TabRank && a.rank.focus == 0 {
+		if len(a.rank.lists) > 0 {
+			a.rank.listSel = len(a.rank.lists) - 1
+			a.rank.rankWindow(a.listRows())
+			_ = a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
+		}
+		return
+	}
+	if list := a.activeList(); list != nil {
+		list.MoveBottom(a.listRows())
+	}
+}
+
+func (a *App) enterPressed() tea.Cmd {
+	if a.tab == TabRank && a.rank.focus == 0 {
+		a.rank.focus = 1
+		if a.rank.songs.Len() == 0 && len(a.rank.lists) > 0 {
+			return a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
+		}
+		return nil
+	}
+	return a.playSelection(false)
+}
+
+func (a *App) playSelection(fromStart bool) tea.Cmd {
+	list := a.activeList()
+	if list == nil || len(list.songs) == 0 {
+		a.setNotice("列表为空，先搜索或刷新榜单")
+		return nil
+	}
+	start := list.cursor
+	if fromStart {
+		start = 0
+	}
+	a.queue.Set(list.songs, start)
+	song, ok := a.queue.Current()
+	if !ok {
+		return nil
+	}
+	return a.startPlay(song)
+}
+
+func (a *App) playNext() tea.Cmd {
+	if a.queue.Len() == 0 {
+		return a.playSelection(false)
+	}
+	song, ok := a.queue.Next()
+	if !ok {
+		return nil
+	}
+	return a.startPlay(song)
+}
+
+func (a *App) playPrev() tea.Cmd {
+	if a.queue.Len() == 0 {
+		return a.playSelection(false)
+	}
+	song, ok := a.queue.Prev()
+	if !ok {
+		return nil
+	}
+	return a.startPlay(song)
+}
+
+func (a *App) startPlay(song catalog.Song) tea.Cmd {
+	a.finishedKy = ""
+	a.lastErr = ""
+	a.player.Play(context.Background(), song)
+	return func() tea.Msg {
+		if err := a.store.AddHistory(song); err != nil {
+			return opDoneMsg{err: err}
+		}
+		return nil
+	}
+}
+
+func (a *App) appendQueueCmd() tea.Cmd {
+	list := a.activeList()
+	if list == nil {
+		return nil
+	}
+	song, ok := list.Selected()
+	if !ok {
+		a.setNotice("列表为空")
+		return nil
+	}
+	size := a.queue.Append(song)
+	a.setNotice("已加入队列: " + song.Title() + "（队列 " + strconv.Itoa(size) + " 首）")
+	return nil
+}
+
+func (a *App) changeVolume(delta float64) {
+	volume := a.player.Volume() + delta
+	a.player.SetVolume(volume)
+	volume = a.player.Volume()
+	_ = a.store.SetSetting("volume", strconv.FormatFloat(volume, 'f', 2, 64))
+	a.setNotice("音量 " + strconv.Itoa(int(volume*100)) + "%")
+}
+
+// clampSeek 把「当前进度 + 相对偏移」钳制到 [0, duration]，纯函数便于测试。
+func clampSeek(pos, delta, duration time.Duration) time.Duration {
+	target := pos + delta
+	if target < 0 {
+		target = 0
+	}
+	if duration > 0 && target > duration {
+		target = duration
+	}
+	return target
+}
+
+// seekBy 按相对时长跳转，并把当前进度反馈到底部提示。
+func (a *App) seekBy(delta time.Duration) {
+	st := a.player.Status()
+	if st.Duration <= 0 {
+		a.player.Seek(delta)
+		return
+	}
+	target := clampSeek(st.Position, delta, st.Duration)
+	a.player.SeekTo(target)
+	a.setNotice("进度 " + clock(target) + " / " + clock(st.Duration))
+}
+
+func (a *App) toggleFavoriteCmd() tea.Cmd {
+	song, ok := a.selectedSong()
+	if !ok {
+		return nil
+	}
+	return a.toggleFavoriteOf(song)
+}
+
+// ---- 数据加载 ----
+
+func (a *App) runSearchCmd() tea.Cmd {
+	keyword := strings.TrimSpace(a.search.input.Value())
+	if keyword == "" {
+		a.setNotice("请输入搜索关键词")
+		return nil
+	}
+	a.search.keyword = keyword
+	a.search.loading = true
+	a.search.errs = nil
+
+	sourceID := ""
+	if a.search.sourceIdx >= 0 && a.search.sourceIdx < len(a.sources) {
+		sourceID = a.sources[a.search.sourceIdx].ID
+	}
+	return func() tea.Msg {
+		songs, errs, err := a.cat.Search(context.Background(), sourceID, keyword, 20)
+		return searchDoneMsg{keyword: keyword, songs: songs, errs: errs, err: err}
+	}
+}
+
+func (a *App) loadRankCmd() tea.Cmd {
+	if len(a.rankSources) == 0 {
+		a.setNotice("当前没有支持排行榜的音乐源")
+		return nil
+	}
+	src := a.rankSources[a.rank.srcIdx]
+	a.rank.loading = true
+	return func() tea.Msg {
+		lists, err := a.cat.TopLists(context.Background(), src.ID)
+		return rankListsMsg{sourceID: src.ID, lists: lists, err: err}
+	}
+}
+
+func (a *App) loadRankSongsCmd(entry model.TopList) tea.Cmd {
+	if a.rank.srcIdx >= len(a.rankSources) {
+		return nil
+	}
+	src := a.rankSources[a.rank.srcIdx]
+	a.rank.loading = true
+	a.rank.listName = entry.Name
+	return func() tea.Msg {
+		var (
+			songs []catalog.Song
+			err   error
+		)
+		if entry.ID == hotListID {
+			songs, err = a.cat.HotSongs(context.Background(), src.ID, 50)
+		} else {
+			songs, err = a.cat.TopListSongs(context.Background(), src.ID, entry.ID, 100)
+		}
+		return rankSongsMsg{listName: entry.Name, songs: songs, err: err}
+	}
+}
+
+func (a *App) loadLibraryCmd(kind libraryKind) tea.Cmd {
+	return func() tea.Msg {
+		var (
+			records []store.Record
+			err     error
+		)
+		if kind == kindHistory {
+			records, err = a.store.History(200)
+		} else {
+			records, err = a.store.Favorites()
+		}
+		return libraryMsg{kind: kind, records: records, err: err}
+	}
+}
+
+func (a *App) loadFavoritesCmd() tea.Cmd {
+	return func() tea.Msg {
+		keys, err := a.store.FavoriteKeys()
+		return favoriteKeysMsg{keys: keys, err: err}
+	}
+}
+
+func (a *App) ensureTabLoaded() tea.Cmd {
+	switch a.tab {
+	case TabRank:
+		if a.needRankHint {
+			a.needRankHint = false
+			a.setNotice("榜单入口：2 排行 · 左栏 ↑↓ 选榜单，→ 或 enter 进入歌曲，enter 播放，s 换平台")
+			if a.store != nil {
+				_ = a.store.SetSetting("hint_rank", "1")
+			}
+		}
+		if len(a.rank.lists) == 0 {
+			return a.loadRankCmd()
+		}
+	case TabHistory, TabFavorites:
+		// 切回历史/收藏页时重读数据库，避免显示启动时缓存的旧列表。
+		if a.store == nil {
+			return nil
+		}
+		kind := kindHistory
+		if a.tab == TabFavorites {
+			kind = kindFavorites
+		}
+		return a.loadLibraryCmd(kind)
+	}
+	return nil
+}
+
+func (a *App) reloadCmd() tea.Cmd {
+	switch a.tab {
+	case TabSearch:
+		return a.runSearchCmd()
+	case TabRank:
+		a.rank.lists = nil
+		return a.loadRankCmd()
+	case TabHistory:
+		return a.loadLibraryCmd(kindHistory)
+	default:
+		return a.loadLibraryCmd(kindFavorites)
+	}
+}
+
+// ---- 来源选择 ----
+
+// pickerItems 返回当前页面可选的来源，搜索页第一项是「全部来源」（idx=-1）。
+func (a *App) pickerItems() []pickerItem {
+	if a.tab == TabRank {
+		items := make([]pickerItem, 0, len(a.rankSources))
+		for i, src := range a.rankSources {
+			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
+		}
+		return items
+	}
+	items := make([]pickerItem, 0, len(a.sources)+1)
+	items = append(items, pickerItem{name: "全部来源", idx: -1})
+	for i, src := range a.sources {
+		items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
+	}
+	return items
+}
+
+// pickerCursor 返回当前生效来源在选项里的下标。
+func (a *App) pickerCursor() int {
+	for i, it := range a.pickerItems() {
+		if a.tab == TabRank {
+			if it.idx == a.rank.srcIdx {
+				return i
+			}
+		} else if it.idx == a.search.sourceIdx {
+			return i
+		}
+	}
+	return 0
+}
+
+// openSourcePicker 打开来源选择浮层（键盘 s 或点击左栏来源卡片）。
+func (a *App) openSourcePicker() {
+	if a.tab != TabSearch && a.tab != TabRank {
+		a.setNotice("历史 / 收藏是本地数据，没有音乐源可选")
+		return
+	}
+	items := a.pickerItems()
+	if len(items) == 0 {
+		a.setNotice("当前没有可用的音乐源")
+		return
+	}
+	if a.tab == TabRank && len(items) == 1 {
+		a.setNotice("只有 " + items[0].name + " 支持排行榜")
+		return
+	}
+	a.picker.open = true
+	a.picker.cursor = a.pickerCursor()
+}
+
+// handlePickerKey 处理浮层按键：j/k 移动、enter 确认、esc 取消、数字直选。
+func (a *App) handlePickerKey(key string) tea.Cmd {
+	items := a.pickerItems()
+	if len(items) == 0 {
+		a.picker.open = false
+		return nil
+	}
+	last := len(items) - 1
+	switch key {
+	case "esc", "q", "s":
+		a.picker.open = false
+	case "j", "down":
+		a.picker.cursor = clampInt(a.picker.cursor+1, 0, last)
+	case "k", "up":
+		a.picker.cursor = clampInt(a.picker.cursor-1, 0, last)
+	case "g":
+		a.picker.cursor = 0
+	case "G":
+		a.picker.cursor = last
+	case "enter", " ":
+		return a.applySourcePick(a.picker.cursor)
+	default:
+		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+			if i := int(key[0] - '1'); i <= last {
+				return a.applySourcePick(i)
+			}
+		}
+	}
+	return nil
+}
+
+// applySourcePick 应用第 i 个来源并触发重新加载。
+func (a *App) applySourcePick(i int) tea.Cmd {
+	items := a.pickerItems()
+	if i < 0 || i >= len(items) {
+		return nil
+	}
+	a.picker.open = false
+	item := items[i]
+
+	if a.tab == TabRank {
+		if item.idx == a.rank.srcIdx {
+			a.setNotice("排行来源仍是「" + item.name + "」")
+			return nil
+		}
+		a.rank.srcIdx = clampInt(item.idx, 0, maxInt(len(a.rankSources)-1, 0))
+		a.rank.lists = nil
+		a.rank.listSel, a.rank.listOff = 0, 0
+		a.rank.listName = ""
+		a.rank.focus = 0
+		a.rank.songs.Clear()
+		a.setNotice("排行来源: " + item.name)
+		return a.loadRankCmd()
+	}
+
+	a.search.sourceIdx = item.idx
+	label := "全部来源"
+	if item.idx >= 0 {
+		label = item.name
+	}
+	a.setNotice("搜索来源: " + label)
+	if a.search.keyword != "" {
+		return a.runSearchCmd()
+	}
+	return nil
+}
+
+func (a *App) deleteCmd() tea.Cmd {
+	list := a.activeList()
+	if list == nil {
+		return nil
+	}
+	song, ok := list.Selected()
+	if !ok {
+		return nil
+	}
+	key := song.Key()
+
+	switch a.tab {
+	case TabHistory:
+		return tea.Sequence(
+			func() tea.Msg {
+				if err := a.store.RemoveHistory(key); err != nil {
+					return opDoneMsg{err: err}
+				}
+				return opDoneMsg{text: "已删除历史: " + song.Title()}
+			},
+			a.loadLibraryCmd(kindHistory),
+		)
+	case TabFavorites:
+		return tea.Sequence(
+			func() tea.Msg {
+				if err := a.store.RemoveFavorite(key); err != nil {
+					return opDoneMsg{err: err}
+				}
+				delete(a.favorites, key)
+				return opDoneMsg{text: "已取消收藏: " + song.Title()}
+			},
+			a.loadLibraryCmd(kindFavorites),
+		)
+	}
+	a.setNotice("当前列表不支持删除")
+	return nil
+}
+
+func (a *App) clearCmd() tea.Cmd {
+	if a.tab != TabHistory {
+		a.setNotice("只有历史列表支持清空（c）")
+		return nil
+	}
+	return tea.Sequence(
+		func() tea.Msg {
+			if err := a.store.ClearHistory(); err != nil {
+				return opDoneMsg{err: err}
+			}
+			return opDoneMsg{text: "已清空播放历史"}
+		},
+		a.loadLibraryCmd(kindHistory),
+	)
+}
+
+// ---- 异步结果处理 ----
+
+func (a *App) onSearchDone(msg searchDoneMsg) (tea.Model, tea.Cmd) {
+	a.search.loading = false
+	if msg.err != nil {
+		a.setNotice("搜索失败: " + msg.err.Error())
+		return a, nil
+	}
+	a.search.raw = msg.songs
+	a.search.errs = msg.errs
+	a.applySearchSort("")
+	if len(msg.songs) == 0 {
+		a.setNotice("没有找到「" + msg.keyword + "」相关的歌曲")
+		return a, nil
+	}
+	text := "「" + msg.keyword + "」找到 " + strconv.Itoa(len(msg.songs)) + " 首"
+	if len(msg.errs) > 0 {
+		text += "（" + strconv.Itoa(len(msg.errs)) + " 个来源暂时不可用）"
+	}
+	a.setNotice(text)
+	return a, nil
+}
+
+func (a *App) onRankLists(msg rankListsMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		a.rank.loading = false
+		a.setNotice("榜单加载失败: " + msg.err.Error())
+		return a, nil
+	}
+	src, _ := a.cat.Source(msg.sourceID)
+	entries := make([]model.TopList, 0, len(msg.lists)+1)
+	if src != nil && src.HotFn != nil {
+		entries = append(entries, model.TopList{ID: hotListID, Name: "热门单曲", Source: msg.sourceID})
+	}
+	entries = append(entries, msg.lists...)
+	if len(entries) == 0 {
+		a.rank.loading = false
+		a.setNotice("该来源没有可用榜单")
+		return a, nil
+	}
+	a.rank.lists = entries
+	a.rank.listSel = 0
+	a.rank.listOff = 0
+	a.rank.focus = 0
+	return a, a.loadRankSongsCmd(entries[0])
+}
+
+func (a *App) onRankSongs(msg rankSongsMsg) (tea.Model, tea.Cmd) {
+	a.rank.loading = false
+	if msg.err != nil {
+		a.setNotice("榜单歌曲加载失败: " + msg.err.Error())
+		return a, nil
+	}
+	a.rank.songs.Set(msg.songs)
+	if len(msg.songs) == 0 {
+		a.setNotice("该榜单没有歌曲")
+	}
+	return a, nil
+}
+
+func (a *App) onLibrary(msg libraryMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		a.setNotice("读取本地数据失败: " + msg.err.Error())
+		return a, nil
+	}
+	songs := make([]catalog.Song, 0, len(msg.records))
+	for _, record := range msg.records {
+		songs = append(songs, record.Song)
+	}
+	if msg.kind == kindHistory {
+		a.history.list.SetKeepCursor(songs, a.libraryRows())
+		a.history.loading = false
+	} else {
+		a.favs.list.SetKeepCursor(songs, a.libraryRows())
+		a.favs.loading = false
+	}
+	return a, nil
+}
+
+func (a *App) onFavoriteToggled(msg favoriteToggledMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		a.setNotice(msg.err.Error())
+		return a, nil
+	}
+	key := msg.song.Key()
+	if msg.added {
+		a.favorites[key] = true
+		a.setNotice("已收藏: " + msg.song.Title())
+	} else {
+		delete(a.favorites, key)
+		a.setNotice("已取消收藏: " + msg.song.Title())
+	}
+	if a.tab == TabFavorites {
+		if msg.added {
+			// 新收藏排在列表最前，整表重载。
+			return a, a.loadLibraryCmd(kindFavorites)
+		}
+		// 取消收藏就地移除，光标保持原位。
+		a.favs.list.RemoveKey(key)
+	}
+	return a, nil
+}
+
+func (a *App) setNotice(text string) {
+	a.noticeText = text
+	a.noticeAt = time.Now()
+}
+
+// ---- 布局尺寸 ----
+
+const (
+	searchCoverW = 13 // 搜索页来源封面宽度
+	searchCoverH = 4  // 搜索页来源封面高度
+)
+
+func (a *App) bodyHeight() int {
+	h := a.height - 5 // 顶栏 1 + 播放条 3 + 状态栏 1
+	if h < 6 {
+		h = 6
+	}
+	return h
+}
+
+// listTop 返回第一个歌曲行在屏幕上的 Y 坐标（0 基），供鼠标命中与视图渲染共用。
+func (a *App) listTop() int {
+	const paneTop = 2 // 顶栏 1 + 面板上边框 1
+	if a.tab == TabSearch {
+		return paneTop + 1 + searchCoverH + 1 + 1 // 输入 + 封面 + 分隔线 + 列头
+	}
+	return paneTop + 1 // 其他页面只有一行表头
+}
+
+// libraryRows 返回历史/收藏页可显示的歌曲行数（标题 1 行 + 面板边框 2 行）。
+func (a *App) libraryRows() int {
+	return maxInt(a.bodyHeight()-3, 1)
+}
+
+// listRows 返回列表可显示的歌曲行数。
+func (a *App) listRows() int {
+	inner := a.bodyHeight() - 2
+	if a.tab == TabSearch {
+		inner -= 1 + searchCoverH + 1 + 1
+	} else {
+		inner--
+	}
+	if inner < 1 {
+		inner = 1
+	}
+	return inner
+}
+
+// playingKey 返回正在播放歌曲的键。
+func (a *App) playingKey() string {
+	st := a.player.Status()
+	if st.Song == nil {
+		return ""
+	}
+	return st.Song.Key()
+}
+
+func (a *App) selectedSong() (catalog.Song, bool) {
+	if a.tab == TabRank && a.rank.focus == 0 {
+		return catalog.Song{}, false
+	}
+	list := a.activeList()
+	if list == nil {
+		return catalog.Song{}, false
+	}
+	return list.Selected()
+}
+
+func selectedKey(list *songList) string {
+	if song, ok := list.Selected(); ok {
+		return song.Key()
+	}
+	return ""
+}
+
+// ---- 排序 ----
+
+func (a *App) cycleSortCmd(desc bool) tea.Cmd {
+	if a.tab != TabSearch {
+		a.setNotice("排序只在搜索结果中生效：按 1 回到搜索页")
+		return nil
+	}
+	if len(a.search.raw) == 0 {
+		a.setNotice("先搜索一次，再用 o 切换排序")
+		return nil
+	}
+
+	keep := selectedKey(&a.search.list)
+	if desc {
+		a.search.sortDesc = !a.search.sortDesc
+	} else {
+		a.search.sortMode = sortMode((int(a.search.sortMode) + 1) % int(sortModeCount))
+	}
+	a.applySearchSort(keep)
+	a.setNotice("排序：" + a.search.sortMode.Label() + a.search.sortMode.Arrow(a.search.sortDesc) +
+		"（o 换字段 · O 换方向）")
+	return nil
+}
+
+// applySearchSort 重排搜索结果，光标尽量停在原来那首歌上。
+func (a *App) applySearchSort(keepKey string) {
+	songs := sortSongs(a.search.raw, a.search.sortMode, a.search.sortDesc)
+	a.search.list.Set(songs)
+	if keepKey == "" {
+		return
+	}
+	for i, song := range songs {
+		if song.Key() == keepKey {
+			a.search.list.MoveTo(i, a.listRows())
+			return
+		}
+	}
+}
+
+// ---- 二级页：歌曲详情 ----
+
+func (a *App) openDetailCmd() tea.Cmd {
+	song, ok := a.selectedSong()
+	if !ok {
+		a.setNotice("先选中一首歌（↑↓ 或鼠标点击），再按 i 看详情")
+		return nil
+	}
+
+	a.now.open = false
+	a.detail.open = true
+	a.detail.song = song
+	a.detail.scroll = 0
+	a.detail.errMsg = ""
+	a.detail.timeline = nil
+	a.detail.parsed = false
+	a.detail.follow = true
+	if text, cached := a.lyricsCache[song.Key()]; cached {
+		a.detail.lyrics = text
+		a.detail.loading = false
+		// 缓存命中时直接把歌词定位到当前句。
+		a.syncDetailFollow(a.player.Status())
+		return a.loadCoverCmd(song)
+	}
+	a.detail.lyrics = ""
+	a.detail.loading = true
+	return tea.Batch(a.loadLyricsCmd(song), a.loadCoverCmd(song))
+}
+
+func (a *App) loadLyricsCmd(song catalog.Song) tea.Cmd {
+	return func() tea.Msg {
+		text, err := a.cat.Lyrics(context.Background(), song)
+		return lyricsMsg{key: song.Key(), text: text, err: err}
+	}
+}
+
+func (a *App) onLyrics(msg lyricsMsg) (tea.Model, tea.Cmd) {
+	if a.detail.open && a.detail.song.Key() == msg.key {
+		a.detail.loading = false
+		if msg.err != nil {
+			a.detail.errMsg = msg.err.Error()
+		} else {
+			a.detail.lyrics = msg.text
+			a.detail.timeline = lyricTimeline(msg.text)
+			a.detail.parsed = true
+			// 歌词到达后立即定位到当前句。
+			a.syncDetailFollow(a.player.Status())
+		}
+	}
+	if a.now.open && a.now.song.Key() == msg.key {
+		a.now.loading = false
+		if msg.err != nil {
+			a.now.errMsg = msg.err.Error()
+		} else {
+			a.now.raw = msg.text
+			a.now.timeline = lyricTimeline(msg.text)
+		}
+	}
+	if msg.err == nil {
+		a.lyricsCache[msg.key] = msg.text
+	}
+	return a, nil
+}
+
+func (a *App) handleDetailKey(key string) tea.Cmd {
+	switch key {
+	case "esc", "backspace", "i", "q":
+		a.detail.open = false
+	case "enter", "p":
+		return a.startPlay(a.detail.song)
+	case "space":
+		a.player.Toggle()
+	case "f":
+		return a.toggleFavoriteOf(a.detail.song)
+	case "a":
+		size := a.queue.Append(a.detail.song)
+		a.setNotice("已加入队列：" + a.detail.song.Title() + "（队列 " + strconv.Itoa(size) + " 首）")
+	case "j", "down":
+		a.detail.follow = false
+		a.detail.scroll++
+	case "k", "up":
+		a.detail.follow = false
+		a.detail.scroll--
+	case "pgdown", "ctrl+d":
+		a.detail.follow = false
+		a.detail.scroll += 6
+	case "pgup", "ctrl+u":
+		a.detail.follow = false
+		a.detail.scroll -= 6
+	case "g", "home":
+		// g 重新开启跟随；当前没在播放这首歌时回到首行。
+		a.detail.follow = true
+		a.detail.scroll = 0
+		a.syncDetailFollow(a.player.Status())
+	case "G", "end":
+		a.detail.follow = false
+		a.detail.scroll = 1 << 20
+	case "[", "left", "h":
+		a.seekBy(-5 * time.Second)
+	case "]", "right", "l":
+		a.seekBy(5 * time.Second)
+	case "-", "_":
+		a.changeVolume(-0.05)
+	case "=", "+":
+		a.changeVolume(0.05)
+	case "?":
+		a.showHelp = true
+	}
+	return nil
+}
+
+// toggleFavoriteOf 对指定歌曲切换收藏状态。
+func (a *App) toggleFavoriteOf(song catalog.Song) tea.Cmd {
+	return func() tea.Msg {
+		added, err := a.store.ToggleFavorite(song)
+		return favoriteToggledMsg{song: song, added: added, err: err}
+	}
+}

@@ -1,0 +1,497 @@
+package media
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gopxl/beep/v2"
+	"github.com/gopxl/beep/v2/effects"
+	"github.com/gopxl/beep/v2/speaker"
+
+	"music_demo/internal/catalog"
+)
+
+// State 表示播放器状态。
+type State int
+
+const (
+	StateIdle State = iota
+	StateLoading
+	StatePlaying
+	StatePaused
+	StateFinished
+	StateError
+)
+
+func (s State) String() string {
+	switch s {
+	case StateLoading:
+		return "加载中"
+	case StatePlaying:
+		return "播放中"
+	case StatePaused:
+		return "已暂停"
+	case StateFinished:
+		return "已结束"
+	case StateError:
+		return "出错"
+	default:
+		return "空闲"
+	}
+}
+
+// Status 是播放器在某一时刻的只读快照。
+type Status struct {
+	State    State
+	Song     *catalog.Song
+	Position time.Duration
+	Duration time.Duration
+	Volume   float64
+	Engine   string // 实际解码器：MP3 / FLAC ...
+	Message  string // 加载中/出错时的描述
+	Swap     string // 原版本不可播、自动换用其它版本时的说明
+}
+
+// Resolver 把歌曲解析成可直接下载的音频地址。
+type Resolver interface {
+	StreamURL(ctx context.Context, song catalog.Song) (string, error)
+}
+
+// StreamResolver 是 Resolver 的可选扩展：除地址外还能给出实际格式与换源说明。
+type StreamResolver interface {
+	ResolveStream(ctx context.Context, song catalog.Song) (catalog.ResolveInfo, error)
+}
+
+// 音频输出固定为 44.1kHz，其它采样率的音频统一重采样。
+const speakerSampleRate = beep.SampleRate(44100)
+
+var (
+	speakerOnce sync.Once
+	speakerErr  error
+)
+
+func ensureSpeaker() error {
+	speakerOnce.Do(func() {
+		if err := speaker.Init(speakerSampleRate, speakerSampleRate.N(time.Second/10)); err != nil {
+			speakerErr = fmt.Errorf("初始化音频设备失败: %w", err)
+		}
+	})
+	return speakerErr
+}
+
+// Player 是在线播放器：解析地址 → 下载缓存 → 解码 → 输出到声卡。
+type Player struct {
+	resolver Resolver
+	cache    *Cache
+
+	mu       sync.RWMutex
+	state    State
+	song     *catalog.Song
+	message  string
+	swap     string
+	volume   float64
+	engine   string
+	gen      int
+	audioErr string
+
+	seeker beep.StreamSeekCloser
+	ctrl   *beep.Ctrl
+	vol    *effects.Volume
+	tail   beep.Streamer
+	rate   beep.SampleRate
+	total  int
+}
+
+// NewPlayer 创建播放器。volume 取值 0~1。
+func NewPlayer(resolver Resolver, cache *Cache, volume float64) *Player {
+	if volume <= 0 || volume > 1 {
+		volume = 0.7
+	}
+	return &Player{resolver: resolver, cache: cache, state: StateIdle, volume: volume}
+}
+
+// Play 异步播放一首歌：先解析地址并下载缓存，再解码输出。
+func (p *Player) Play(ctx context.Context, song catalog.Song) {
+	gen := p.newGen()
+
+	// speaker.Clear 内部已持锁，外层再加锁会死锁。
+	speaker.Clear()
+
+	p.mu.Lock()
+	prev := p.seeker
+	p.seeker, p.ctrl, p.vol, p.tail = nil, nil, nil, nil
+	p.state = StateLoading
+	p.song = &song
+	p.message = "1/4 解析播放地址"
+	p.swap = ""
+	p.engine = ""
+	p.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
+
+	go func() {
+		if err := ensureSpeaker(); err != nil {
+			p.fail(gen, err.Error())
+			return
+		}
+
+		loadCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+
+		url, ext, note, swapped, err := p.resolve(loadCtx, song)
+		if err != nil {
+			p.fail(gen, "解析播放地址失败: "+err.Error())
+			return
+		}
+		if note != "" {
+			p.setSwap(gen, note)
+		}
+		p.setMessage(gen, "2/4 下载音频")
+
+		// 换过版本时必须用它的真实格式，否则 flac 会被当成 mp3 解码。
+		playExt := song.Ext
+		if swapped {
+			playExt = ext
+		}
+		path, err := p.cache.FetchProgress(loadCtx, url, playExt, func(done, total int64) {
+			if total <= 0 {
+				return
+			}
+			pct := done * 100 / total
+			p.setMessage(gen, fmt.Sprintf("2/4 下载音频 %d%% (%s/%s)", pct, humanBytes(done), humanBytes(total)))
+		})
+		if err != nil {
+			p.fail(gen, "下载音频失败: "+err.Error())
+			return
+		}
+		p.setMessage(gen, "3/4 解码音频")
+
+		file, err := prepareAudio(loadCtx, path, playExt)
+		if err != nil {
+			p.fail(gen, err.Error())
+			return
+		}
+		p.start(gen, file)
+	}()
+}
+
+func (p *Player) start(gen int, file audioFile) {
+	streamer, format, err := decode(file.path, file.kind)
+	if err != nil {
+		p.fail(gen, err.Error())
+		return
+	}
+	if gen != p.currentGen() {
+		_ = streamer.Close()
+		return
+	}
+
+	var chain beep.Streamer = streamer
+	if format.SampleRate != speakerSampleRate {
+		chain = beep.Resample(4, format.SampleRate, speakerSampleRate, chain)
+	}
+	ctrl := &beep.Ctrl{Streamer: chain}
+	volume := p.Volume()
+	vol := &effects.Volume{Streamer: ctrl, Base: 2, Volume: gain(volume), Silent: volume <= 0}
+	tail := &endWatcher{Streamer: vol, onEnd: func() { go p.finish(gen) }}
+
+	speaker.Clear()
+	speaker.Play(tail)
+
+	p.mu.Lock()
+	p.seeker, p.ctrl, p.vol, p.tail = streamer, ctrl, vol, tail
+	p.rate = format.SampleRate
+	p.total = streamer.Len()
+	p.state = StatePlaying
+	p.message = ""
+	p.engine = strings.ToUpper(file.kind)
+	p.mu.Unlock()
+}
+
+// Toggle 在播放与暂停之间切换。
+func (p *Player) Toggle() {
+	p.mu.RLock()
+	ctrl, state := p.ctrl, p.state
+	p.mu.RUnlock()
+	if ctrl == nil {
+		return
+	}
+	switch state {
+	case StatePlaying:
+		speaker.Lock()
+		ctrl.Paused = true
+		speaker.Unlock()
+		p.setState(StatePaused)
+	case StatePaused:
+		speaker.Lock()
+		ctrl.Paused = false
+		speaker.Unlock()
+		p.setState(StatePlaying)
+	}
+}
+
+// Seek 相对当前位置跳转，delta 可正可负。
+func (p *Player) Seek(delta time.Duration) {
+	p.mu.RLock()
+	seeker, tail, rate, total, state := p.seeker, p.tail, p.rate, p.total, p.state
+	p.mu.RUnlock()
+	if seeker == nil || tail == nil || rate == 0 {
+		return
+	}
+	if state != StatePlaying && state != StatePaused {
+		return
+	}
+
+	speaker.Lock()
+	target := seeker.Position() + int(delta.Seconds()*float64(rate))
+	if target < 0 {
+		target = 0
+	}
+	if total > 0 && target > total-1 {
+		target = total - 1
+	}
+	err := seeker.Seek(target)
+	speaker.Unlock()
+	if err != nil {
+		return
+	}
+	// 清掉 mixer 中已缓冲的旧采样，再重新挂上同一条链（Clear/Play 自己持锁）。
+	speaker.Clear()
+	speaker.Play(tail)
+}
+
+// SeekTo 跳到绝对位置（鼠标点进度条时使用）。
+func (p *Player) SeekTo(target time.Duration) {
+	st := p.Status()
+	if st.Duration <= 0 {
+		return
+	}
+	if target < 0 {
+		target = 0
+	}
+	if target > st.Duration {
+		target = st.Duration
+	}
+	p.Seek(target - st.Position)
+}
+
+// SetVolume 设置音量（0~1）。
+func (p *Player) SetVolume(v float64) {
+	if v < 0 {
+		v = 0
+	}
+	if v > 1 {
+		v = 1
+	}
+	p.mu.Lock()
+	p.volume = v
+	vol := p.vol
+	p.mu.Unlock()
+
+	if vol != nil {
+		speaker.Lock()
+		vol.Volume = gain(v)
+		vol.Silent = v <= 0
+		speaker.Unlock()
+	}
+}
+
+// Volume 返回当前音量。
+func (p *Player) Volume() float64 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.volume
+}
+
+// Stop 停止播放并释放当前音频。
+func (p *Player) Stop() {
+	p.mu.Lock()
+	seeker := p.seeker
+	p.seeker, p.ctrl, p.vol, p.tail = nil, nil, nil, nil
+	p.state = StateIdle
+	p.song = nil
+	p.message = ""
+	p.swap = ""
+	p.gen++
+	p.mu.Unlock()
+
+	speaker.Clear()
+
+	if seeker != nil {
+		_ = seeker.Close()
+	}
+}
+
+// Close 释放音频设备，进程退出前调用。
+func (p *Player) Close() {
+	p.Stop()
+	speaker.Close()
+}
+
+// Status 返回当前状态快照，UI 通过轮询它来刷新播放条。
+func (p *Player) Status() Status {
+	p.mu.RLock()
+	st := Status{
+		State:   p.state,
+		Song:    p.song,
+		Volume:  p.volume,
+		Message: p.message,
+		Engine:  p.engine,
+		Swap:    p.swap,
+	}
+	seeker, rate, total := p.seeker, p.rate, p.total
+	p.mu.RUnlock()
+
+	if rate > 0 && total > 0 {
+		st.Duration = time.Duration(float64(total) / float64(rate) * float64(time.Second))
+	}
+	if seeker == nil || rate == 0 {
+		return st
+	}
+
+	switch st.State {
+	case StatePlaying, StatePaused:
+		// 解码器位置与音频协程共享，读取时需要持有 speaker 锁。
+		speaker.Lock()
+		pos := seeker.Position()
+		speaker.Unlock()
+		st.Position = time.Duration(float64(pos) / float64(rate) * float64(time.Second))
+	case StateFinished:
+		st.Position = st.Duration
+	}
+	return st
+}
+
+func (p *Player) finish(gen int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen != p.gen || p.state != StatePlaying {
+		return
+	}
+	p.state = StateFinished
+}
+
+func (p *Player) setMessage(gen int, msg string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen != p.gen {
+		return
+	}
+	p.message = msg
+}
+
+func (p *Player) setSwap(gen int, text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen != p.gen {
+		return
+	}
+	p.swap = text
+}
+
+// resolve 取播放地址；解析器支持换源回退时，一并返回真实格式与换源说明。
+func (p *Player) resolve(ctx context.Context, song catalog.Song) (url, ext, note string, swapped bool, err error) {
+	if r, ok := p.resolver.(StreamResolver); ok {
+		info, rerr := r.ResolveStream(ctx, song)
+		if rerr != nil {
+			return "", "", "", false, rerr
+		}
+		return info.URL, info.Ext, info.Note(), info.Swapped(), nil
+	}
+	url, err = p.resolver.StreamURL(ctx, song)
+	return url, "", "", false, err
+}
+
+func (p *Player) fail(gen int, msg string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen != p.gen {
+		return
+	}
+	p.state = StateError
+	p.message = msg
+}
+
+func (p *Player) setState(state State) {
+	p.mu.Lock()
+	p.state = state
+	p.mu.Unlock()
+}
+
+func (p *Player) newGen() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gen++
+	return p.gen
+}
+
+func (p *Player) currentGen() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.gen
+}
+
+// Preflight 提前初始化音频设备，尽早把错误暴露给界面。
+func (p *Player) Preflight() error {
+	err := ensureSpeaker()
+	p.mu.Lock()
+	if err != nil {
+		p.audioErr = err.Error()
+	} else {
+		p.audioErr = ""
+	}
+	p.mu.Unlock()
+	return err
+}
+
+// AudioError 返回启动时探测到的音频设备错误，正常时为空。
+func (p *Player) AudioError() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.audioErr
+}
+
+// humanBytes 把字节数格式化成 1.2MB 这样的短文本。
+func humanBytes(n int64) string {
+	if n <= 0 {
+		return "0B"
+	}
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%dB", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit && exp < 3; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f%cB", float64(n)/float64(div), "KMGT"[exp])
+}
+
+// gain 把线性音量转换为 effects.Volume 需要的指数增益。
+func gain(volume float64) float64 {
+	if volume <= 0 {
+		return math.Log2(0.0001)
+	}
+	return math.Log2(volume)
+}
+
+// endWatcher 在音频流结束时触发回调。
+type endWatcher struct {
+	beep.Streamer
+	once  sync.Once
+	onEnd func()
+}
+
+func (w *endWatcher) Stream(samples [][2]float64) (int, bool) {
+	n, ok := w.Streamer.Stream(samples)
+	if !ok {
+		w.once.Do(w.onEnd)
+	}
+	return n, ok
+}
