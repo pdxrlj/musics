@@ -6,8 +6,11 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guohuiyuan/music-lib/model"
+
+	"music_demo/internal/media"
 )
 
 // gradientImage 生成一张彩色渐变测试图（非纯色，便于验证象限块分割）。
@@ -781,5 +784,127 @@ func TestRankHeaderHeightCompact(t *testing.T) {
 		if got := rankHeaderHeight(c.bodyH); got != c.want {
 			t.Fatalf("bodyH=%d 时信息头高度应为 %d，实际 %d", c.bodyH, c.want, got)
 		}
+	}
+}
+
+// coverBandRows 取出整帧里封面覆盖的行，用于断言播放中这些行保持逐字节不变。
+func coverBandRows(frame string, firstRow, rows int) []string {
+	lines := strings.Split(frame, "\n")
+	if firstRow < 0 || rows <= 0 || firstRow+rows > len(lines) {
+		return nil
+	}
+	return append([]string(nil), lines[firstRow:firstRow+rows]...)
+}
+
+// TestDetailPlaybackKeepsCoverRowsStatic 校验详情页播放时每帧变化的跳动指示与进度条
+// 不会落在封面覆盖行里：WezTerm 等把图像绑在单元格上的终端在整行重写时会擦掉图像，
+// 封面行每帧都变就会不停重发整张封面，画面持续闪烁并出现横向黑带。
+func TestDetailPlaybackKeepsCoverRowsStatic(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	song := songs[0]
+	// 宽 80 不显示侧栏，避免侧栏「正在播放」缩略图干扰断言。
+	app.width, app.height = 80, 30
+	app.imgProto = imgIterm
+	app.imgCellBound = true
+	app.coverImages[song.Key()] = gradientImage(120, 120)
+	fake := &fakePlayer{status: media.Status{
+		State: media.StatePlaying, Song: &song,
+		Position: 10 * time.Second, Duration: 200 * time.Second, Volume: 0.7,
+	}}
+	app.player = fake
+	app.detail = detailPane{open: true, song: song, lyrics: lyricSample(40), follow: true}
+
+	_, coverH, _ := app.detailLayout(app.width, app.bodyHeight()-1)
+	if coverH < 3 {
+		t.Fatalf("测试尺寸下应有封面块，实际高度 %d", coverH)
+	}
+	// 第 0 行是窄屏顶部导航，第 1 行是详情页头，封面块从第 2 行开始。
+	firstRow := 2
+
+	frame1 := app.View()
+	app.commitArtFrame([]byte(frame1))
+	if n := strings.Count(frame1, "1337;File=inline=1"); n != 1 {
+		t.Fatalf("首帧应发送封面图，实际发送 %d 次", n)
+	}
+	baseRows := coverBandRows(frame1, firstRow, coverH)
+	if len(baseRows) != coverH {
+		t.Fatalf("未能取到封面覆盖行: %d", len(baseRows))
+	}
+
+	var prevFrame string
+	for i := 1; i <= 3; i++ {
+		app.anim++
+		fake.status.Position = time.Duration(10+i) * time.Second
+		frame := app.View()
+		app.commitArtFrame([]byte(frame))
+		if strings.Contains(frame, "1337;File=inline=1") {
+			t.Fatalf("第 %d 帧封面覆盖行未变化，不应重发整张封面（否则会闪烁）", i)
+		}
+		gotRows := coverBandRows(frame, firstRow, coverH)
+		for r := range baseRows {
+			if gotRows[r] != baseRows[r] {
+				t.Fatalf("第 %d 帧封面第 %d 行发生变化: %q -> %q", i, r, baseRows[r], gotRows[r])
+			}
+		}
+		if prevFrame != "" && frame == prevFrame {
+			t.Fatalf("第 %d 帧播放进度/跳动指示应让画面有变化", i)
+		}
+		prevFrame = frame
+	}
+}
+
+// TestNowPlayingPlaybackKeepsCoverRowsStatic 校验播放页封面模式下，进度条/时间/状态
+// 画在封面带下方，播放中不会每帧重发封面导致闪烁。
+func TestNowPlayingPlaybackKeepsCoverRowsStatic(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	song := songs[0]
+	app.width, app.height = 80, 40
+	app.imgProto = imgIterm
+	app.imgCellBound = true
+	app.coverImages[song.Key()] = gradientImage(120, 120)
+	fake := &fakePlayer{status: media.Status{
+		State: media.StatePlaying, Song: &song,
+		Position: 10 * time.Second, Duration: 200 * time.Second, Volume: 0.7,
+	}}
+	app.player = fake
+	raw := lyricSample(40)
+	app.now = nowPane{open: true, song: song, raw: raw, timeline: lyricTimeline(raw)}
+
+	stageH := nowStageH(app.bodyHeight() - 1)
+	if stageH < 5 {
+		t.Fatalf("测试尺寸下应有封面舞台，实际高度 %d", stageH)
+	}
+	// 第 0 行是窄屏顶部导航，第 1 行是播放页头，封面舞台从第 2 行开始。
+	firstRow := 2
+
+	frame1 := app.View()
+	app.commitArtFrame([]byte(frame1))
+	if n := strings.Count(frame1, "1337;File=inline=1"); n != 1 {
+		t.Fatalf("首帧应发送封面图，实际发送 %d 次", n)
+	}
+	baseRows := coverBandRows(frame1, firstRow, stageH)
+	if len(baseRows) != stageH {
+		t.Fatalf("未能取到封面覆盖行: %d", len(baseRows))
+	}
+
+	for i := 1; i <= 3; i++ {
+		app.anim++
+		fake.status.Position = time.Duration(10+i) * time.Second
+		frame := app.View()
+		app.commitArtFrame([]byte(frame))
+		if strings.Contains(frame, "1337;File=inline=1") {
+			t.Fatalf("第 %d 帧封面覆盖行未变化，不应重发整张封面（否则会闪烁）", i)
+		}
+		gotRows := coverBandRows(frame, firstRow, stageH)
+		for r := range baseRows {
+			if gotRows[r] != baseRows[r] {
+				t.Fatalf("第 %d 帧封面第 %d 行发生变化: %q -> %q", i, r, baseRows[r], gotRows[r])
+			}
+		}
+	}
+	if !strings.Contains(frame1, "播放中") {
+		t.Fatal("播放页应展示播放状态")
 	}
 }

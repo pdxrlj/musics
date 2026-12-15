@@ -40,10 +40,12 @@ func detailSizes(w, h int) (coverW, coverH, lyricRows int) {
 		coverW, coverH = 22, 10
 	}
 	// 高度紧张时先压缩封面，至少保留 2 行歌词；再不够就隐藏歌词区。
-	for coverH > 3 && h-(1+coverH+2) < 2 {
+	// 封面带下方固定留一行播放状态/进度：这些内容每帧都在变，不能压在封面
+	// 覆盖行里，否则单元格绑定终端每帧重写整行、擦掉封面后重发，画面会闪烁。
+	for coverH > 3 && h-(1+coverH+3) < 2 {
 		coverH--
 	}
-	lyricRows = h - (1 + coverH + 2)
+	lyricRows = h - (1 + coverH + 3)
 	if lyricRows < 1 {
 		lyricRows = 0
 	}
@@ -144,6 +146,9 @@ func (a *App) viewDetail(w, h int) string {
 	for _, row := range joinCover(info, art, 3) {
 		lines = append(lines, padStyled(lead+row, w))
 	}
+	// 播放状态与进度单独占一行放在封面带下方：它们每帧都在变，
+	// 不能与封面共用行，否则会不停触发整张封面重发而闪烁。
+	lines = append(lines, padStyled(lead+a.detailTransport(song, coverW+3+infoW), w))
 
 	lines = append(lines, auroraRule(w))
 
@@ -215,6 +220,7 @@ func detailKV(label, value string, width int) string {
 }
 
 // detailInfo 生成详情页右侧的信息块，行数与封面高度对齐。
+// 这里只放静态信息：状态与进度条每帧都在变，统一由 detailTransport 画在封面带下方。
 func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 	album := strings.TrimSpace(song.Album)
 	if album == "" {
@@ -236,26 +242,6 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 		detailKV("来源", song.Badge()+" · "+song.DurationLabel()+" · "+quality+" · "+format, width),
 	}
 
-	st := a.status
-	switch {
-	case st.Song != nil && st.Song.Key() == song.Key():
-		state := st.State.String()
-		if st.Message != "" {
-			state = st.Message
-		}
-		line := truncate("状态  "+state, width)
-		switch st.State {
-		case media.StatePlaying:
-			lines = append(lines, stylePlaying.Render(beatFrame(a.anim)+" "+line))
-		case media.StateError:
-			lines = append(lines, styleError.Render(line))
-		default:
-			lines = append(lines, styleAccent.Render(line))
-		}
-	default:
-		lines = append(lines, styleFaint.Render("状态  未播放（enter 开始）"))
-	}
-
 	mark := "未收藏"
 	if a.favorites[song.Key()] {
 		mark = stylePink.Render("已收藏")
@@ -267,6 +253,7 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 	}
 
 	// 音量与队列填满信息卡。
+	st := a.status
 	meta := "音量  " + strconv.Itoa(int(st.Volume*100+0.5)) + "%"
 	if a.queue.Len() > 0 {
 		meta += " · 队列 " + strconv.Itoa(a.queue.Len()) + " 首（第 " + strconv.Itoa(a.queue.Index()+1) + "）"
@@ -276,22 +263,50 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 		lines = append(lines, styleFaint.Render(truncate("下一首  "+next.Title()+" · "+next.Singer(), width)))
 	}
 
-	// 正在放这首歌时底部提示换成进度条。
-	if st.Song != nil && st.Song.Key() == song.Key() && st.Duration > 0 {
-		lines = append(lines, a.nowProgress(width, st))
-	} else {
-		lines = append(lines, styleFaint.Render(truncate("enter 播放 · space 暂停 · f 收藏 · a 加队列 · esc 返回", width)))
-	}
-
 	for len(lines) < rows {
 		lines = append(lines, "")
 	}
 	if len(lines) > rows {
-		// 行数不够时优先保留最后的操作/进度提示，砍中间次要信息。
+		// 行数不够时优先保留最后的队列信息，砍中间次要信息。
 		tail := lines[len(lines)-1]
 		lines = append(lines[:rows-1], tail)
 	}
 	return lines
+}
+
+// detailTransport 渲染封面带下方的播放状态与进度行。
+// 播放中这里每帧都在变（跳动指示与进度条），必须落在封面覆盖行之外：
+// WezTerm 等把图像绑在单元格上的终端在整行重写时会擦掉图像，压在封面行里
+// 就会每帧重发整张封面，画面持续闪烁。
+func (a *App) detailTransport(song catalog.Song, width int) string {
+	width = maxInt(width, 8)
+	st := a.status
+	if st.Song == nil || st.Song.Key() != song.Key() {
+		return styleFaint.Render(truncate("enter 播放 · space 暂停 · f 收藏 · a 加队列 · esc 返回", width))
+	}
+	state := st.State.String()
+	if st.Message != "" {
+		state = st.Message
+	}
+	prefix := ""
+	if st.State == media.StatePlaying {
+		prefix = beatFrame(a.anim) + " "
+	}
+	label := truncate("状态  "+state, maxInt(width-textWidth(prefix), 6))
+	var badge string
+	switch st.State {
+	case media.StatePlaying:
+		badge = stylePlaying.Render(prefix + label)
+	case media.StateError:
+		badge = styleError.Render(label)
+	default:
+		badge = styleAccent.Render(label)
+	}
+	rem := width - styledWidth(badge) - 2
+	if st.Duration > 0 && rem >= 14 {
+		return badge + "  " + a.nowProgress(rem, st)
+	}
+	return padStyled(badge, width)
 }
 
 var lrcTag = regexp.MustCompile(`^\[[^\]]*\]$`)

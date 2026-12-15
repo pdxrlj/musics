@@ -172,7 +172,7 @@ func (a *App) viewNowPlaying(w, h int) string {
 	if w < 70 || h < 20 {
 		lines = append(lines, a.nowCompactInfo(song, st, w)...)
 	} else if a.hasCover(song.Key()) && nowStageH(h) > 0 {
-		// 有高清封面：左侧封面块 + 右侧信息卡，整体居中。
+		// 有高清封面：左侧封面块 + 右侧静态信息卡，整体居中。
 		stageH := nowStageH(h)
 		artW := artWidthFor(stageH)
 		if artW > w-20 {
@@ -182,19 +182,16 @@ func (a *App) viewNowPlaying(w, h int) string {
 		art := a.artBlock(song.Key(), song.SourceID, artW, stageH)
 		info := a.nowInfo(song, st, infoW, stageH)
 		lead := maxInt((w-artW-2-infoW)/2, 0)
-		startRow := len(lines)
 		for _, row := range joinCover(info, art, 2) {
 			lines = append(lines, padStyled(spaces(lead)+row, w))
 		}
-		for len(lines) < startRow+stageH {
-			lines = append(lines, spaces(w))
-		}
-		// 信息卡第 5 行是进度条，登记命中区让鼠标可以拖动跳转。
-		if stageH >= 6 {
-			x0 := ox + lead + artW + 2
-			a.nowBar = barHit{row: oy + startRow + 4, x0: x0, x1: x0 + infoW - 1}
-		}
-		lines = append(lines, spaces(w))
+		// 进度条、时间与播放状态每帧都在变，放在封面带下方：
+		// 压在封面覆盖行里会让单元格绑定终端每帧重写整行、擦掉封面后重发，画面闪烁。
+		barW := minInt(maxInt(w-8, 20), 72)
+		lines = append(lines, nowCentered(nowBar(barW, playRatio(st), playing), w))
+		a.nowBar = barHit{row: oy + len(lines) - 1, x0: ox + (w-barW)/2, x1: ox + (w+barW)/2}
+		lines = append(lines, nowCentered(a.nowClockLine(barW, st), w))
+		lines = append(lines, nowCentered(a.nowStateLine(barW, st), w))
 	} else {
 		stageH := nowStageH(h)
 		if stageH > 0 {
@@ -295,7 +292,9 @@ func nowAlbum(song catalog.Song) string {
 	return "未知专辑"
 }
 
-// nowInfo 生成封面右侧的信息卡：歌名、来源、进度、状态与队列。
+// nowInfo 生成封面右侧的静态信息卡：歌名、来源、收藏与队列、下一首与换源提示。
+// 进度条、时间与播放状态每帧都在变，统一画在封面带下方（见 viewNowPlaying），
+// 避免动态行压在封面覆盖行里导致终端每帧重画整张封面而闪烁。
 func (a *App) nowInfo(song catalog.Song, st media.Status, width, rows int) []string {
 	meta := song.Badge() + " · " + song.DurationLabel()
 	if q := song.QualityLabel(); q != "" {
@@ -310,19 +309,12 @@ func (a *App) nowInfo(song catalog.Song, st media.Status, width, rows int) []str
 		styleMuted.Render(truncate(song.Singer()+" · 「"+nowAlbum(song)+"」", width)),
 		styleFaint.Render(truncate(meta, width)),
 		"",
-		nowBar(maxInt(width, 6), playRatio(st), st.State == media.StatePlaying),
-		a.nowClockLine(width, st),
+		a.nowMetaLine(song, st, width),
 	}
-	if rows >= 7 {
-		lines = append(lines, a.nowStateLine(width, st))
-	}
-	if rows >= 8 {
-		lines = append(lines, a.nowMetaLine(song, st, width))
-	}
-	if next, ok := a.queueNext(); ok && rows >= 9 {
+	if next, ok := a.queueNext(); ok && rows >= 6 {
 		lines = append(lines, styleFaint.Render(truncate("下一首  "+next.Title()+" · "+next.Singer(), width)))
 	}
-	if st.Swap != "" && rows >= 10 {
+	if st.Swap != "" && rows >= 7 {
 		lines = append(lines, styleFaint.Render(truncate("换源 "+st.Swap, width)))
 	}
 
