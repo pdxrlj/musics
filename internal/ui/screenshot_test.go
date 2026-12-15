@@ -5,167 +5,17 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
-	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/guohuiyuan/music-lib/model"
-	"github.com/muesli/termenv"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/media"
 )
 
-// TestWriteScreenshots 渲染各页面并写成 SVG，供 README 使用。
-// 默认跳过，需要时指定输出目录：
-//
-//	TUI_SHOT_DIR=docs go test ./internal/ui -run TestWriteScreenshots
-func TestWriteScreenshots(t *testing.T) {
-	dir := strings.TrimSpace(os.Getenv("TUI_SHOT_DIR"))
-	if dir == "" {
-		t.Skip("未设置 TUI_SHOT_DIR，跳过截图生成")
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("创建输出目录失败: %v", err)
-	}
-
-	// 测试环境的 stdout 不是终端，颜色会被降级成黑白的，这里强制真彩色与深色主题。
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	lipgloss.SetHasDarkBackground(true)
-
-	for _, scene := range shotScenes() {
-		app := newTestApp(t)
-		scene.setup(app)
-		frame := shotRender(app, scene.width, scene.height)
-		svg := shotSVG(parseShotFrame(frame, scene.width, scene.height), 20, 42, "#0f1116")
-		path := filepath.Join(dir, scene.name+".svg")
-		if err := os.WriteFile(path, []byte(svg), 0o644); err != nil {
-			t.Fatalf("写入 %s 失败: %v", path, err)
-		}
-		t.Logf("%s：%d 列 × %d 行", path, scene.width, scene.height)
-	}
-}
-
-type shotScene struct {
-	name          string
-	width, height int
-	setup         func(app *App)
-}
-
-// shotRender 按 View 的拼装顺序渲染整屏，状态由场景直接注入。
-func shotRender(app *App, w, h int) string {
-	app.width, app.height = w, h
-	// 截图固定用象限块：覆盖式图协议需要帧尾控制序列才能显示，
-	// 测试直接拼帧不会执行 applyArtOverlay，否则封面会是一片空白。
-	app.imgProto = imgQuadrant
-	app.artReqs = app.artReqs[:0]
-	out := lipgloss.JoinVertical(lipgloss.Left,
-		app.viewMainArea(),
-		app.viewPlayerBar(),
-		app.viewStatusBar(),
-	)
-	return fitLines(clipLines(out, w), h)
-}
-
-func shotScenes() []shotScene {
-	return []shotScene{
-		{
-			name: "discover", width: 120, height: 34,
-			setup: func(app *App) {
-				app.tab = TabDiscover
-				songs := shotSongs()
-				shotDiscover(app, songs)
-				app.queue.Set(songs, 1)
-				app.favorites[songs[1].Key()] = true
-				shotPlaying(app, songs[1], 71*time.Second)
-				shotCovers(app, songs)
-			},
-		},
-		{
-			name: "search", width: 120, height: 34,
-			setup: func(app *App) {
-				app.tab = TabSearch
-				app.search.keyword = "周杰伦"
-				app.search.input.SetValue("周杰伦")
-				songs := shotSongs()
-				app.search.raw = songs
-				app.search.list.Set(songs)
-				app.search.list.cursor = 1
-				app.favorites[songs[1].Key()] = true
-				app.queue.Set(songs, 1)
-				shotPlaying(app, songs[1], 71*time.Second)
-				shotCovers(app, songs)
-			},
-		},
-		{
-			name: "rank", width: 120, height: 36,
-			setup: func(app *App) {
-				app.tab = TabRank
-				app.rank.srcIdx = 0
-				app.rank.lists = []model.TopList{
-					{ID: hotListID, Name: "热门单曲", Source: "kugou", Extra: map[string]string{"group": "热门"}},
-					{ID: "8888", Name: "酷狗TOP500", Source: "kugou", TrackCount: 500, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "特色榜"},
-						Description: "酷狗音乐最权威的收听风向标，每天更新，汇聚全站播放量最高的 500 首歌曲。"},
-					{ID: "6666", Name: "酷狗飙升榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "特色榜"}},
-					{ID: "2666", Name: "华语新歌榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每周更新", Extra: map[string]string{"group": "特色榜"}},
-					{ID: "6669", Name: "每周推荐", Source: "kugou", TrackCount: 50, UpdateFrequency: "每周更新", Extra: map[string]string{"group": "主题榜"}},
-					{ID: "1234", Name: "抖音热歌榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "主题榜"}},
-				}
-				app.rank.listSel = 1
-				app.rank.listName = "酷狗TOP500"
-				songs := shotSongs()
-				app.rank.songs.Set(songs)
-				app.rank.songs.cursor = 2
-				app.favorites[songs[0].Key()] = true
-				shotPlaying(app, songs[2], 128*time.Second)
-				shotCovers(app, songs)
-				app.coverImages[chartCoverKey(app.rank.lists[1])] = shotCoverArt(200, 200, 2)
-			},
-		},
-		{
-			name: "nowplaying", width: 120, height: 36,
-			setup: func(app *App) {
-				app.tab = TabSearch
-				songs := shotSongs()
-				app.search.list.Set(songs)
-				app.queue.Set(songs, 1)
-				app.favorites[songs[1].Key()] = true
-				app.now = nowPane{
-					open:     true,
-					song:     songs[1],
-					raw:      shotLyrics(),
-					timeline: lyricTimeline(shotLyrics()),
-					loading:  false,
-				}
-				shotPlaying(app, songs[1], 71*time.Second)
-				shotCovers(app, songs)
-			},
-		},
-		{
-			name: "detail", width: 130, height: 42,
-			setup: func(app *App) {
-				app.tab = TabSearch
-				songs := shotSongs()
-				app.search.list.Set(songs)
-				app.detail = detailPane{
-					open:     true,
-					song:     songs[1],
-					lyrics:   shotLyrics(),
-					timeline: lyricTimeline(shotLyrics()),
-					parsed:   true,
-					follow:   true,
-				}
-				shotPlaying(app, songs[1], 71*time.Second)
-				shotCovers(app, songs)
-				app.syncDetailFollow(app.status)
-			},
-		},
-	}
-}
-
+// 这里只保留界面回归测试共用的示例数据。README 截图来自真实 WezTerm 窗口，
+// 不再通过测试渲染 SVG 生成。
 // shotDiscover 填入推荐页的示例数据：汽水音乐的抖音热歌榜与推荐歌单。
 func shotDiscover(app *App, songs []catalog.Song) {
 	srcIdx := 0

@@ -32,6 +32,8 @@
 
 ![排行榜](docs/screenshots/rank.png)
 
+以上截图均来自 WezTerm 中实际运行 `music-tui` 的窗口，仅裁掉了标签栏与窗口边框。
+
 ## 安装
 
 ### Windows：Scoop（推荐）
@@ -147,7 +149,7 @@ internal/store/   SQLite：历史、收藏、设置
 internal/ui/      Bubble Tea 界面：主题（theme.go）、外壳与列表（views.go）、排行榜（rank.go）、
                   推荐页（discover.go）、封面与图像协议（coverart.go / image.go）、播放页与详情、
                   粒子视觉（particles.go）
-docs/screenshots/ README 用的界面截图（PNG 成品与对应的 SVG 源文件）
+docs/screenshots/ README 用的界面截图（WezTerm 实际运行截图）
 .github/workflows/ci.yml      推送 / PR 时检查格式、测试与编译
 .github/workflows/release.yml 推送 v* 标签时发布二进制与 Scoop 清单
 ```
@@ -161,25 +163,17 @@ go vet ./...
 go test ./...
 ```
 
-界面截图由测试渲染真实帧生成 SVG，再转成 PNG 供 README 使用（`docs/screenshots/*.svg` 是源文件，需要重截时一并提交）：
+界面截图来自真实 WezTerm 窗口，不再由测试渲染 SVG 生成。需要更新时，在 WezTerm 中运行程序并切到对应页面，再截取终端内容区域保存为 `docs/screenshots/*.png`：
 
 ```powershell
-# Windows PowerShell。必须给绝对路径：go test 的工作目录是包目录，
-# 写相对路径会把 SVG 落到 internal/ui/docs/screenshots 去。
-$env:TUI_SHOT_DIR = "$PWD\docs\screenshots"
-go test ./internal/ui -run TestWriteScreenshots -count=1
+# 在 WezTerm 里启动
+go run ./cmd/music-tui
 
-# SVG 转 PNG：各场景尺寸不同（从 SVG 根元素的 width/height 读取）
-# discover/search: 2400x1428，rank/nowplaying: 2400x1512，detail: 2600x1764
-rsvg-convert -w 2400 -h 1428 docs\screenshots\discover.svg -o docs\screenshots\discover.png
+# 页面快捷键：1 推荐 / 2 搜索 / 3 排行 / i 详情 / v 正在播放
+# 搜索页可先按 /，输入关键词后回车
 ```
 
-批量重转时可以按 SVG 的 `width`/`height` 自动取尺寸，或用 Edge 截图（每个文件换一个 `--user-data-dir`，否则会命中缓存导致 PNG 不更新）：
-
-```powershell
-msedge --headless=new --disable-gpu --hide-scrollbars --window-size=2400,1428 `
-  --user-data-dir="$env:TEMP\shot-profile-1" --screenshot=D:\abs\path\search.png file:///D:/abs/path/search.svg
-```
+截图只裁掉 WezTerm 的标签栏与窗口边框，保留终端里真实渲染的封面、频谱和布局；仓库中不再保留 SVG 源文件。
 
 ## 发布
 
