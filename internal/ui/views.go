@@ -13,23 +13,29 @@ import (
 	"music_demo/internal/media"
 )
 
-// View 渲染整个界面。
+// View 渲染整个界面：左侧导航 + 主内容区 + 两行播放条 + 状态栏。
 func (a *App) View() string {
 	if a.width <= 0 || a.height <= 0 {
 		return "正在加载 ..."
 	}
 	// 整屏共用一份状态快照。
 	a.status = a.player.Status()
-	// 播放页进度条的命中区每帧重新登记，不在播放页时就是零值。
+	// 每帧重新登记的鼠标命中区与图像请求。
 	a.nowBar = barHit{}
+	a.bottomBar = barHit{}
+	a.discoverGeom = discoverGeom{}
+	a.rankGeom = rankGeom{}
+	a.artReq = artRequest{}
+
 	out := lipgloss.JoinVertical(lipgloss.Left,
-		a.viewHeader(),
-		a.viewBody(),
+		a.viewMainArea(),
 		a.viewPlayerBar(),
 		a.viewStatusBar(),
 	)
-	// 超宽行会被终端或 lipgloss 折行，统一裁到终端宽度。
-	return fitLines(clipLines(out, a.width), a.height)
+	out = fitLines(out, a.height)
+	// 封面占位符要在整帧定位好之后再换成图形序列。
+	out = a.applyArtOverlay(out)
+	return clipLines(out, a.width)
 }
 
 // frameStatus 返回本帧使用的播放状态：View 开头抓一次，各渲染函数共用。
@@ -66,17 +72,173 @@ func clipLines(s string, w int) string {
 	return strings.Join(lines, "\n")
 }
 
-// ---- 顶栏（标签可点击） ----
+// ---- 外壳尺寸 ----
 
-// tabSpan 是一个标签在顶栏上的横向命中区间。
+// sidebarWidth 返回左侧导航栏宽度；终端太窄时返回 0（改用顶部一行标签）。
+func (a *App) sidebarWidth() int {
+	if a.width < 84 {
+		return 0
+	}
+	return clampInt(a.width*17/100, 18, 22)
+}
+
+// mainOrigin 返回主内容区在整屏里的起始列与起始行。
+func (a *App) mainOrigin() (x, y int) {
+	if sw := a.sidebarWidth(); sw > 0 {
+		return sw, 0
+	}
+	return 0, 1 // 窄屏顶部导航占 1 行
+}
+
+// bodyHeight 返回导航 + 主内容区共用的行数（总高减去播放条 2 行与状态栏 1 行）。
+func (a *App) bodyHeight() int {
+	h := a.height - 3
+	if h < 6 {
+		h = 6
+	}
+	return h
+}
+
+// sidebarNavTop 是侧边栏里第一个导航项所在的行号（品牌 2 行 + 空行 + NAV 标签）。
+const sidebarNavTop = 4
+
+// navSpans 返回本帧导航项（侧边栏或窄屏顶部标签）的屏幕命中区。
+func (a *App) navSpans() []tabSpan {
+	spans := make([]tabSpan, 0, len(tabTitles))
+	if sw := a.sidebarWidth(); sw > 0 {
+		for i := range tabTitles {
+			y := sidebarNavTop + i
+			spans = append(spans, tabSpan{x0: 0, x1: sw - 2, y0: y, y1: y, tab: Tab(i)})
+		}
+		return spans
+	}
+	_, compact := a.compactNav()
+	return compact
+}
+
+// tabSpan 是一个导航项在屏幕上的命中区间。
 type tabSpan struct {
 	x0, x1 int
+	y0, y1 int
 	tab    Tab
 }
 
-// headerLayout 生成顶栏左侧内容，并返回各标签的横向区间供鼠标命中。
-func (a *App) headerLayout() (string, []tabSpan) {
-	left := styleTitle.Render("♪ MUSIC TUI")
+// hit 判断点击坐标是否落在该导航项内。
+func (s tabSpan) hit(x, y int) bool {
+	return x >= s.x0 && x <= s.x1 && y >= s.y0 && y <= s.y1
+}
+
+func (a *App) viewMainArea() string {
+	h := a.bodyHeight()
+	sw := a.sidebarWidth()
+	if sw == 0 {
+		nav, _ := a.compactNav()
+		return nav + "\n" + a.viewMain(a.width, h-1)
+	}
+	side := a.viewSidebar(sw-1, h)
+	main := strings.Split(a.viewMain(a.width-sw, h), "\n")
+	return strings.Join(joinColumns(side, sw-1, main), "\n")
+}
+
+// joinColumns 把左栏补齐到 leftW 后接竖线与右栏。
+func joinColumns(left []string, leftW int, right []string) []string {
+	rows := maxInt(len(left), len(right))
+	out := make([]string, 0, rows)
+	for i := 0; i < rows; i++ {
+		l, r := "", ""
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out = append(out, padStyled(l, leftW)+styleBorder.Render("│")+r)
+	}
+	return out
+}
+
+// ---- 侧边栏 ----
+
+var tabIcons = []string{"✦", "⌕", "♛", "◷", "♥"}
+
+func (a *App) viewSidebar(w, h int) []string {
+	lines := make([]string, 0, h)
+	lines = append(lines, padStyled(" "+gradientText("♪ music", rgbViolet, rgbPink), w))
+	lines = append(lines, padStyled(" "+styleFaint.Render("terminal player"), w))
+	lines = append(lines, padStyled("", w))
+	lines = append(lines, padStyled(" "+styleFaint.Render("NAV"), w))
+	for i := range tabTitles {
+		lines = append(lines, a.sidebarNavLine(i, w))
+	}
+
+	bottom := a.sidebarBottom(w)
+	// 空间够就把播放信息贴到底部，不够就紧跟在导航下面。
+	if rem := h - len(lines); rem > len(bottom) {
+		for len(lines) < h-len(bottom) {
+			lines = append(lines, padStyled("", w))
+		}
+	}
+	for _, line := range bottom {
+		if len(lines) >= h {
+			break
+		}
+		lines = append(lines, line)
+	}
+	for len(lines) < h {
+		lines = append(lines, padStyled("", w))
+	}
+	return lines[:h]
+}
+
+func (a *App) sidebarNavLine(i, w int) string {
+	icon, title := tabIcons[i], tabTitles[i]
+	if Tab(i) == a.tab {
+		label := " " + icon + "  " + title
+		return styleAccent.Render("▌") + styleSelected.Render(padRight(label, w-2)) + " "
+	}
+	nameW := maxInt(w-6, 4)
+	return " " + styleFaint.Render(icon) + "  " + styleMuted.Render(padRight(title, nameW)) + " "
+}
+
+// sidebarBottom 生成侧边栏底部的「正在播放」卡片与队列信息。
+func (a *App) sidebarBottom(w int) []string {
+	var lines []string
+	st := a.frameStatus()
+	if st.Song == nil {
+		lines = append(lines,
+			padStyled(" "+styleFaint.Render("NOW PLAYING"), w),
+			padStyled(" "+styleFaint.Render(truncate("♪ 未在播放", w-2)), w),
+			padStyled(" "+styleFaint.Render(truncate("enter 播放选中歌曲", w-2)), w),
+		)
+	} else {
+		song := *st.Song
+		lines = append(lines, padStyled(" "+styleFaint.Render("NOW PLAYING"), w))
+		art := a.thumb(song.Key(), song.SourceID, 6, 3)
+		infoW := maxInt(w-6-2, 6)
+		info := []string{
+			styleBold.Render(truncate(song.Title(), infoW)),
+			styleMuted.Render(truncate(song.Singer(), infoW)),
+			sourceTag(song.SourceID, song.Badge(), minInt(infoW, 8)),
+		}
+		for _, row := range joinCover(info, art, 1) {
+			lines = append(lines, padStyled(" "+row, w))
+		}
+		ratio := playRatio(st)
+		playing := st.State == media.StatePlaying
+		lines = append(lines, padStyled(" "+gradientBar(maxInt(w-2, 4), ratio, playing), w))
+	}
+	// 队列与来源数
+	foot := "队列 " + strconv.Itoa(a.queue.Index()+1) + "/" + strconv.Itoa(a.queue.Len()) +
+		" · " + strconv.Itoa(len(a.sources)) + " 源"
+	lines = append(lines, padStyled(" "+styleFaint.Render(truncate(foot, w-2)), w))
+	return lines
+}
+
+// ---- 窄屏顶部导航 ----
+
+// compactNav 生成窄屏下的单行导航，并返回各标签的命中区间。
+func (a *App) compactNav() (string, []tabSpan) {
+	left := " " + gradientText("♪ MUSIC TUI", rgbViolet, rgbPink) + "  "
 	spans := make([]tabSpan, 0, len(tabTitles))
 	for i, title := range tabTitles {
 		label := fmt.Sprintf("%d %s", i+1, title)
@@ -84,165 +246,261 @@ func (a *App) headerLayout() (string, []tabSpan) {
 		if Tab(i) == a.tab {
 			styled = styleTabOn.Render(label)
 		}
-		start := styledWidth(left) + 1
-		left += " " + styled
-		spans = append(spans, tabSpan{x0: start, x1: start + styledWidth(styled) - 1, tab: Tab(i)})
+		start := styledWidth(left)
+		left += styled + " "
+		spans = append(spans, tabSpan{x0: start, x1: start + styledWidth(styled) - 1, y0: 0, y1: 0, tab: Tab(i)})
 	}
-	return left, spans
+	if gap := a.width - styledWidth(left); gap > 0 {
+		right := styleFaint.Render("? 帮助 ")
+		if styledWidth(right) <= gap {
+			left += spaces(gap-styledWidth(right)) + right
+		}
+	}
+	return padStyled(left, a.width), spans
 }
 
-func (a *App) viewHeader() string {
-	left, _ := a.headerLayout()
-	right := styleMuted.Render(a.headerRight(a.width - styledWidth(left) - 2))
-	gap := a.width - styledWidth(left) - styledWidth(right)
+// ---- 主内容区 ----
+
+func (a *App) viewMain(w, h int) string {
+	var content string
+	switch {
+	case a.picker.open:
+		content = a.viewSourcePicker(w, h)
+	case a.now.open:
+		content = a.viewNowPlaying(w, h)
+	case a.detail.open:
+		content = a.viewDetail(w, h)
+	case a.showError:
+		content = a.viewError(w, h)
+	case a.showHelp:
+		content = a.viewHelp(w, h)
+	case a.tab == TabDiscover:
+		content = a.viewDiscover(w, h)
+	case a.tab == TabSearch:
+		content = a.viewSearch(w, h)
+	case a.tab == TabRank:
+		content = a.viewRank(w, h)
+	case a.tab == TabHistory:
+		content = a.viewLibrary(w, h, &a.history)
+	default:
+		content = a.viewLibrary(w, h, &a.favs)
+	}
+	return content
+}
+
+// viewPageHeader 渲染每个页面顶部的一行：强调竖条 + 标题 + 副标题 + 右侧信息。
+func (a *App) viewPageHeader(title, sub, right string, w int) string {
+	left := " " + styleAccent.Render("▌") + " " + styleBold.Render(title)
+	if sub != "" {
+		left += styleFaint.Render("  " + truncate(sub, maxInt(w-styledWidth(left)-styledWidth(right)-4, 6)))
+	}
+	gap := w - styledWidth(left) - styledWidth(right)
 	if gap < 1 {
-		return padStyled(left, a.width)
+		return padStyled(left, w)
 	}
 	return left + spaces(gap) + right
 }
 
-// headerRight 按优先级拼右侧信息，超宽时自动丢弃次要项。
-func (a *App) headerRight(maxW int) string {
-	var parts []string
-	if st := a.frameStatus(); st.Song != nil {
-		icon := "▶"
-		switch st.State {
-		case media.StatePaused:
-			icon = "❚❚"
-		case media.StateLoading:
-			icon = "◌"
-		case media.StateError:
-			icon = "✕"
-		case media.StateFinished:
-			icon = "■"
-		}
-		parts = append(parts, icon+" "+truncate(st.Song.Title(), 16))
-	}
-	if a.queue.Len() > 0 {
-		parts = append(parts, fmt.Sprintf("队列 %d/%d", a.queue.Index()+1, a.queue.Len()))
-	}
-	parts = append(parts, fmt.Sprintf("%d 源", len(a.sources)))
-
-	chosen := ""
-	for i := len(parts) - 1; i >= 0; i-- {
-		next := parts[i]
-		if chosen != "" {
-			next += " · " + chosen
-		}
-		if textWidth(next) > maxW {
-			break
-		}
-		chosen = next
-	}
-	if chosen == "" {
-		return ""
-	}
-	return chosen + " "
-}
-
-// ---- 主体 ----
-
-// bodyRowOffset / bodyColOffset 是面板内容相对整屏的偏移（顶栏 1 行 + 边框 1 行）。
-const (
-	bodyRowOffset = 2
-	bodyColOffset = 1
-)
-
-func (a *App) viewBody() string {
-	innerW := a.width - 2
-	innerH := a.bodyHeight() - 2
-
-	var content string
-	switch {
-	case a.picker.open:
-		content = a.viewSourcePicker(innerW, innerH)
-	case a.now.open:
-		content = a.viewNowPlaying(innerW, innerH)
-	case a.detail.open:
-		content = a.viewDetail(innerW, innerH)
-	case a.showError:
-		content = a.viewError(innerW, innerH)
-	case a.showHelp:
-		content = a.viewHelp(innerW, innerH)
-	case a.tab == TabSearch:
-		content = a.viewSearch(innerW, innerH)
-	case a.tab == TabRank:
-		content = a.viewRank(innerW, innerH)
-	case a.tab == TabHistory:
-		content = a.viewLibrary(innerW, innerH, &a.history)
-	default:
-		content = a.viewLibrary(innerW, innerH, &a.favs)
-	}
-
-	return stylePane.Width(innerW).Height(innerH).Render(content)
-}
-
 // ---- 搜索页 ----
+
+// searchHeroRows 返回搜索结果面板顶部「正在浏览」预览区占用的行数。
+// 行数够时给 8 行，封面块能按接近正方形的比例展示。
+func (a *App) searchHeroRows() int {
+	panelH := a.mainHeight() - 1 - 3
+	switch {
+	case panelH >= 16:
+		return 8
+	case panelH >= 13:
+		return 5
+	}
+	return 0
+}
+
+// searchHeroArtW 返回预览条封面宽度：按行数取接近正方形的尺寸，并给右侧信息留够宽度。
+func (a *App) searchHeroArtW(innerW, rows int) int {
+	w := artWidthFor(rows)
+	if w > innerW-24 {
+		w = maxInt(innerW-24, 9)
+	}
+	return w
+}
+
+// searchHeroRect 返回搜索页预览区左侧封面在整屏里的命中范围，供鼠标换源。
+func (a *App) searchHeroRect() (x0, x1, y0, y1 int, ok bool) {
+	heroRows := a.searchHeroRows()
+	if heroRows <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	ox, oy := a.mainOrigin()
+	artW := a.searchHeroArtW(a.width-a.sidebarWidth()-2, heroRows)
+	x0 = ox + 1
+	x1 = x0 + artW - 1
+	y0 = oy + 5 // 页头 1 + 输入面板 3 + 结果面板顶边 1
+	y1 = y0 + heroRows - 1
+	return x0, x1, y0, y1, true
+}
 
 func (a *App) viewSearch(w, h int) string {
 	lines := make([]string, 0, h)
-	lines = append(lines, a.viewSearchInputLine(w))
-	lines = append(lines, a.viewSourceCard(w)...)
-	lines = append(lines, styleFaint.Render(strings.Repeat("─", maxInt(w, 8))))
-	lines = append(lines, a.viewColumnHeader(w))
+	sub := "跨平台聚合搜索"
+	if a.search.keyword != "" {
+		sub = "「" + a.search.keyword + "」"
+	}
+	if a.search.sourceIdx >= 0 {
+		if _, name, _ := a.searchSourceInfo(); name != "" {
+			sub = name + " · " + sub
+		}
+	}
+	if a.search.loading {
+		sub += " · 检索中 …"
+	}
+	sortText := "排序 " + a.search.sortMode.Label() + a.search.sortMode.Arrow(a.search.sortDesc)
+	right := styleMuted.Render(sortText) + styleFaint.Render("  o 换字段 · O 方向") + " "
+	lines = append(lines, a.viewPageHeader("搜索", sub, right, w))
 
-	listH := h - (1 + searchCoverH + 1 + 1)
-	lines = append(lines, a.renderList(&a.search.list, w, listH, a.searchPlaceholder(), false)...)
+	body := h - 1
+	if body < 6 {
+		return strings.Join(lines, "\n")
+	}
+	// 搜索输入面板（3 行）
+	inputLine := " " + a.search.input.View()
+	hint := keyHints("enter", "搜索", "esc", "退出")
+	if gap := (w - 2) - styledWidth(inputLine) - styledWidth(hint) - 1; gap >= 1 {
+		inputLine += spaces(gap) + hint
+	}
+	lines = append(lines, panelLines("⌕ 搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
+
+	// 结果面板
+	panelH := body - 3
+	lines = append(lines, a.searchResultPanel(w, panelH)...)
 	return strings.Join(lines, "\n")
 }
 
-// viewSearchInputLine 把搜索框与排序状态放在同一行。
-func (a *App) viewSearchInputLine(w int) string {
-	input := " " + a.search.input.View()
-	chip := styleChip.Render("排序 "+a.search.sortMode.Label()+a.search.sortMode.Arrow(a.search.sortDesc)) +
-		styleFaint.Render(" o/O ")
-	gap := w - styledWidth(input) - styledWidth(chip)
-	if gap < 1 {
-		return padStyled(input, w)
+func (a *App) searchResultPanel(w, panelH int) []string {
+	innerW := w - 2
+	heroRows := a.searchHeroRows()
+	body := make([]string, 0, panelH-2)
+	if heroRows > 0 {
+		body = append(body, a.searchHero(innerW, heroRows)...)
 	}
-	return input + spaces(gap) + chip
+	body = append(body, a.viewColumnHeader(innerW))
+	rows := panelH - 2 - heroRows - 1
+	body = append(body, a.renderList(&a.search.list, innerW, rows, a.searchPlaceholder(), false)...)
+
+	title := "搜索结果"
+	if a.search.keyword != "" {
+		title = "搜索结果 · " + a.search.keyword
+	}
+	right := strconv.Itoa(a.search.list.Len()) + " 首"
+	return panelLines("♪ "+title, right, body, w, panelH, true)
 }
 
-// viewSourceCard 渲染来源卡片：左侧 ASCII 封面，右侧来源信息与操作提示。
-func (a *App) viewSourceCard(w int) []string {
-	sourceID, name, hint := "", "全部来源",
-		strconv.Itoa(len(a.sources))+" 个来源并发检索，结果按轮次交错"
+// searchHero 渲染结果面板顶部的预览条：左侧封面，右侧当前选中歌曲的信息。
+func (a *App) searchHero(innerW, rows int) []string {
+	artW := a.searchHeroArtW(innerW, rows)
+	infoW := maxInt(innerW-artW-2, 10)
+
+	song, ok := a.search.list.Selected()
+	var (
+		art  []string
+		info []string
+	)
+	if ok {
+		art = a.artBlock(song.Key(), song.SourceID, artW, rows)
+		meta := song.SourceName
+		if q := song.QualityLabel(); q != "" {
+			meta += " · " + q
+		}
+		if ext := strings.ToUpper(strings.TrimSpace(song.Ext)); ext != "" {
+			meta += " " + ext
+		}
+		meta += " · " + song.DurationLabel()
+		info = []string{
+			styleBold.Render(truncate(song.Title(), infoW)),
+			styleMuted.Render(truncate(song.Singer()+" · "+nowAlbum(song), infoW)),
+			sourceDot(song.SourceID) + " " + styleFaint.Render(truncate(meta, infoW-2)),
+			keyHints("enter", "播放", "f", "收藏", "i", "详情", "a", "队列"),
+		}
+	} else {
+		sourceID, name, hint := a.searchSourceInfo()
+		art = cover(sourceID, artW, rows)
+		info = []string{
+			styleBold.Render(truncate(name, infoW)),
+			styleMuted.Render(truncate(hint, infoW)),
+			styleFaint.Render(truncate(strconv.Itoa(len(a.sources))+" 个平台并发检索，结果按轮次交错排列", infoW)),
+			keyHints("s", "换源", "/", "输入", "enter", "播放", "i", "详情"),
+		}
+	}
+	for i := range info {
+		info[i] = truncate(info[i], infoW)
+	}
+	out := make([]string, 0, rows)
+	for i, row := range joinCover(info, art, 2) {
+		if i >= rows {
+			break
+		}
+		out = append(out, padStyled(row, innerW))
+	}
+	return out
+}
+
+// searchSourceInfo 返回当前搜索来源的标识、名称与说明。
+func (a *App) searchSourceInfo() (sourceID, name, hint string) {
+	sourceID, name = "", "全部来源"
+	hint = strconv.Itoa(len(a.sources)) + " 个平台并发检索，结果按轮次交错排列"
 	if a.search.sourceIdx >= 0 && a.search.sourceIdx < len(a.sources) {
 		src := a.sources[a.search.sourceIdx]
 		sourceID, name, hint = src.ID, src.Name, "只检索这一个来源"
 	}
+	return
+}
 
-	total := len(a.search.list.songs)
-	pending := ""
-	if a.search.loading {
-		pending = " · 检索中"
+// viewSourcePicker 渲染来源选择浮层：居中圆角框，j/k 选择、enter 确认、esc 取消。
+func (a *App) viewSourcePicker(w, h int) string {
+	items := a.pickerItems()
+	if len(items) == 0 {
+		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, styleMuted.Render("当前没有可选的音乐源"))
 	}
+	cur := ""
+	if a.picker.cursor >= 0 && a.picker.cursor < len(items) {
+		cur = items[a.picker.cursor].name
+	}
+	boxW := clampInt(w*40/100, 26, 40)
+	if boxW > w-4 {
+		boxW = maxInt(w-4, 14)
+	}
+	contentW := maxInt(boxW-4, 8)
+	lines := []string{styleSectionTitle.Render(truncate("选择音乐源 · "+cur, contentW)), ""}
 
-	infoW := maxInt(w-searchCoverW-2, 10)
-	info := []string{
-		styleAccent.Render(gemFor(sourceID)+" "+name) +
-			styleFaint.Render("  "+strconv.Itoa(len(a.sources))+" 个音乐源"),
-		styleMuted.Render(hint + pending),
-		styleFaint.Render("s 选择来源 · 点封面也能选 · / 输入 · i 详情"),
-		styleFaint.Render("当前 " + strconv.Itoa(total) + " 首 · 排序 " + a.search.sortMode.Label() +
-			a.search.sortMode.Arrow(a.search.sortDesc) + "（o 换字段 · O 换方向）"),
+	maxRows := maxInt(h-9, 3)
+	start := 0
+	if len(items) > maxRows {
+		start = clampInt(a.picker.cursor-maxRows+1, 0, len(items)-maxRows)
 	}
-	for i, line := range info {
-		info[i] = truncate(line, infoW)
+	end := minInt(start+maxRows, len(items))
+	for i := start; i < end; i++ {
+		label := truncate(items[i].name, contentW-4)
+		if i == a.picker.cursor {
+			lines = append(lines, styleSelected.Render(" "+padRight("› "+label, contentW-2)+" "))
+		} else {
+			lines = append(lines, styleText.Render("  "+label))
+		}
 	}
+	lines = append(lines, "", styleFaint.Render(truncate("j/k 选择 · enter 确认 · esc 取消", contentW)))
 
-	art := cover(sourceID, searchCoverW, searchCoverH)
-	rows := joinCover(info, art, 2)
-	for i, row := range rows {
-		rows[i] = padStyled(row, w)
-	}
-	return rows
+	// 浮层在整屏里的位置：Place 垂直居中，内部首项之前有边框 1 + 内边距 1 + 标题 2 行。
+	boxH := len(lines) + 4
+	_, oy := a.mainOrigin()
+	top := maxInt((h-boxH)/2, 0)
+	a.picker.geom = pickerGeometry{top: oy + top + 4, count: end - start, start: start}
+	box := styleHelpBox.Width(contentW + 4).Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
 }
 
 // viewColumnHeader 渲染歌曲列表的列名。
 func (a *App) viewColumnHeader(w int) string {
 	layout := newRowLayout(maxInt(w-2, 20))
-	head := "    " + padLeft("序号", 4) + " " +
+	head := "     " + padLeft("#", 4) + " " +
 		padRight("曲名", layout.titleW)
 	if layout.showArtist {
 		head += spaces(rowGap) + padRight("歌手", layout.artistW) + " "
@@ -259,7 +517,7 @@ func (a *App) searchPlaceholder() string {
 	case a.search.loading:
 		return "正在检索各平台 ..."
 	case a.search.keyword == "":
-		return "按 / 输入关键词后回车，可跨源聚合搜索；按 2 看看各平台排行榜"
+		return "按 / 输入关键词后回车，可跨源聚合搜索；按 1 看今日推荐，按 3 看排行榜"
 	case a.search.list.Len() == 0:
 		return "没有找到相关歌曲，试试换个关键词或按 s 换来源"
 	default:
@@ -267,174 +525,62 @@ func (a *App) searchPlaceholder() string {
 	}
 }
 
-// ---- 排行页 ----
-
-func (a *App) viewRank(w, h int) string {
-	leftW := a.rankLeftWidth()
-	rightW := w - leftW - 1
-
-	leftLines := a.renderRankLists(leftW, h)
-	rightLines := a.renderRankSongs(rightW, h)
-
-	rows := maxInt(len(leftLines), len(rightLines))
-	out := make([]string, 0, rows)
-	for i := 0; i < rows; i++ {
-		left, right := "", ""
-		if i < len(leftLines) {
-			left = leftLines[i]
-		}
-		if i < len(rightLines) {
-			right = rightLines[i]
-		}
-		out = append(out, padStyled(left, leftW)+styleFaint.Render("│")+right)
-	}
-	return strings.Join(out, "\n")
-}
-
-func (a *App) renderRankLists(width, height int) []string {
-	srcName, srcID, srcPos := "", "", ""
-	if a.rank.srcIdx < len(a.rankSources) {
-		srcName = a.rankSources[a.rank.srcIdx].Name
-		srcID = a.rankSources[a.rank.srcIdx].ID
-		srcPos = " " + strconv.Itoa(a.rank.srcIdx+1) + "/" + strconv.Itoa(len(a.rankSources))
-	}
-
-	lines := []string{padStyled(
-		styleSectionTitle.Render(" ♛ 榜单")+" "+styleMuted.Render(truncate(srcName+srcPos, maxInt(width-9, 4))),
-		width)}
-
-	// 左栏顶部的 3 行小封面。
-	for _, line := range cover(srcID, maxInt(width-1, 9), 3) {
-		lines = append(lines, padStyled(" "+line, width))
-	}
-	// 封面下方的换源入口：按 s 或点击此处。
-	lines = append(lines, padStyled(styleFaint.Render(truncate(" s 换源 ›", maxInt(width-1, 4))), width))
-
-	visible := height - rankHeaderRows
-	if visible < 1 {
-		visible = 1
-	}
-	if a.rank.loading && len(a.rank.lists) == 0 {
-		lines = append(lines, styleFaint.Render(" 加载中 ..."))
-	}
-	start, end := a.rank.rankWindow(visible)
-	for i := start; i < end; i++ {
-		label := truncate(a.rank.lists[i].Name, width-3)
-		text := " " + label
-		switch {
-		case i == a.rank.listSel && a.rank.focus == 0:
-			lines = append(lines, styleSelected.Render(padRight(text, width)))
-		case i == a.rank.listSel:
-			lines = append(lines, styleAccent.Render(padRight(text, width)))
-		default:
-			lines = append(lines, padRight(text, width))
-		}
-	}
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	return lines
-}
-
-func (a *App) renderRankSongs(width, height int) []string {
-	title := "按要求选一个榜单"
-	if a.rank.listName != "" {
-		title = a.rank.listName
-	}
-	count := strconv.Itoa(a.rank.songs.Len())
-	head := styleSectionTitle.Render(" "+truncate(title, maxInt(width-12, 6))) +
-		styleMuted.Render("  "+count+" 首")
-
-	lines := []string{padStyled(head, width)}
-	lines = append(lines, a.renderList(&a.rank.songs, width, height-1, a.rankPlaceholder(), true)...)
-	return lines
-}
-
-func (a *App) rankPlaceholder() string {
-	switch {
-	case a.rank.loading:
-		return "加载中 ..."
-	case len(a.rank.lists) == 0:
-		return "正在拉取榜单，稍等一下；按 s 可换一个音乐源"
-	default:
-		return "↑↓ 选榜单 · → 或 enter 进入歌曲 · enter 播放 · s 换音乐源"
-	}
-}
-
-// ---- 来源选择浮层 ----
-
-// sourcePickerLines 生成浮层内容，并返回第一个选项所在行号。
-func (a *App) sourcePickerLines() ([]string, int) {
-	items := a.pickerItems()
-	title := "选择音乐源"
-	if a.tab == TabRank {
-		title = "选择榜单来源"
-	}
-
-	labelW := 0
-	for _, it := range items {
-		if w := textWidth(it.name); w > labelW {
-			labelW = w
-		}
-	}
-	cur := a.pickerCursor()
-
-	lines := []string{title, ""}
-	first := len(lines)
-	for i, it := range items {
-		text := padRight(strconv.Itoa(i+1)+" "+it.name, labelW+3)
-		mark := "  "
-		if i == cur {
-			mark = " ●" // 当前生效的来源
-		}
-		switch {
-		case i == a.picker.cursor:
-			lines = append(lines, "▸ "+styleSelected.Render(text+mark))
-		case i == cur:
-			lines = append(lines, "  "+styleAccent.Render(text+mark))
-		default:
-			lines = append(lines, "  "+text+mark)
-		}
-	}
-	lines = append(lines, "", "↑↓ 选择 · enter 确认 · esc 取消 · 数字直选")
-	return lines, first
-}
-
-func (a *App) viewSourcePicker(w, h int) string {
-	lines, first := a.sourcePickerLines()
-	box := overlayBox(styleAccent, lines, w, h)
-	bh := lipgloss.Height(box)
-
-	// 记录选项的屏幕位置供鼠标命中，浮层被裁剪时（高度不足）不记录。
-	a.picker.geom = pickerGeometry{}
-	if bh == len(lines)+4 {
-		a.picker.geom = pickerGeometry{
-			top:   2 + (h-bh)/2 + 2 + first,
-			count: len(lines) - first - 2,
-		}
-	}
-	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
-}
-
 // ---- 历史 / 收藏页 ----
 
 func (a *App) viewLibrary(w, h int, pane *libraryPane) string {
-	title, placeholder, gem := "播放历史", "还没有播放记录，去 1 搜索 或 2 排行 里挑一首吧", "❖"
+	title, placeholder, gem := "播放历史", "还没有播放记录，去 搜索 或 排行 里挑一首吧", "◷"
 	hint := "d 删除 · c 清空 · enter 播放 · i 详情 · A 全部播放"
 	if pane.kind == kindFavorites {
-		title, placeholder = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏"
+		title, placeholder, gem = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏", "♥"
 		hint = "d 取消收藏 · enter 播放 · i 详情 · A 全部播放"
 	}
-
-	head := styleSectionTitle.Render(" "+gem+" "+title) +
-		styleMuted.Render("  "+strconv.Itoa(pane.list.Len())+" 首")
-	if hintW := w - styledWidth(head) - 1; hintW >= 10 {
-		head += styleFaint.Render(truncate("   ("+hint+")", hintW))
+	lines := []string{a.viewPageHeader(title, strconv.Itoa(pane.list.Len())+" 首", styleFaint.Render(hint)+"  ", w)}
+	body := h - 1
+	if body < 3 {
+		return strings.Join(lines, "\n")
 	}
-
-	lines := []string{padStyled(head, w)}
-	lines = append(lines, a.renderList(&pane.list, w, h-1, placeholder, false)...)
+	inner := make([]string, 0, body-2)
+	rows := body - 2 - 1
+	if pane.list.Len() == 0 {
+		inner = append(inner, emptyState(rows, w-2, gem, placeholder)...)
+	} else {
+		inner = append(inner, a.viewColumnHeader(w-2))
+		inner = append(inner, a.renderList(&pane.list, w-2, rows, placeholder, false)...)
+	}
+	lines = append(lines, panelLines(gem+" "+title, strconv.Itoa(pane.list.Len())+" 首", inner, w, body, true)...)
 	return strings.Join(lines, "\n")
+}
+
+// emptyState 在列表为空时给出一块居中的提示：大图标 + 说明 + 操作建议。
+func emptyState(rows, w int, glyph, msg string) []string {
+	if rows < 1 {
+		rows = 1
+	}
+	out := make([]string, 0, rows)
+	iconLine := styleAccent.Render(glyph)
+	msgLine := styleMuted.Render(truncate(msg, maxInt(w-4, 8)))
+	hintLine := styleFaint.Render("按 ? 查看全部快捷键")
+	content := []string{"", iconLine, "", msgLine, hintLine}
+	top := maxInt((rows-len(content))/2, 0)
+	for i := 0; i < rows; i++ {
+		idx := i - top
+		if idx >= 0 && idx < len(content) {
+			out = append(out, padStyled(centerText(content[idx], w), w))
+		} else {
+			out = append(out, padStyled("", w))
+		}
+	}
+	return out
+}
+
+// centerText 按显示宽度居中，返回宽度恰好为 w 的字符串（兼容带样式文本）。
+func centerText(s string, w int) string {
+	cw := styledWidth(s)
+	if cw >= w {
+		return padStyled(s, w)
+	}
+	left := (w - cw) / 2
+	return spaces(left) + s + spaces(w-cw-left)
 }
 
 // ---- 通用歌曲列表 ----
@@ -465,8 +611,34 @@ func (a *App) renderList(list *songList, width, visible int, placeholder string,
 	return lines
 }
 
+// paint 用指定前景/背景/粗细渲染一段文本。
+func paint(s string, fg lipgloss.TerminalColor, bold bool, bg lipgloss.TerminalColor, hasBg bool) string {
+	st := lipgloss.NewStyle().Foreground(fg)
+	if bold {
+		st = st.Bold(true)
+	}
+	if hasBg {
+		st = st.Background(bg)
+	}
+	return st.Render(s)
+}
+
+// medalColor 返回榜单前三名的奖牌色：金、银、铜。
+func medalColor(rank int) lipgloss.TerminalColor {
+	switch rank {
+	case 1:
+		return colorAmber
+	case 2:
+		return lipgloss.AdaptiveColor{Light: "#64748B", Dark: "#C7D2E0"}
+	case 3:
+		return lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#E08A5B"}
+	}
+	return colorFaint
+}
+
 func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected bool, playing string, showRank bool) string {
 	isPlaying := song.Key() == playing
+	bg := lipgloss.TerminalColor(colorSelect)
 
 	marker := "  "
 	if isPlaying {
@@ -476,34 +648,91 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 	}
 
 	number := strconv.Itoa(index + 1)
+	rank := index + 1
 	if showRank && song.Rank > 0 {
 		number = strconv.Itoa(song.Rank)
+		rank = song.Rank
 	}
 	num := padLeft(number, 3) + " "
-
 	fav := " "
 	if a.favorites[song.Key()] {
 		fav = "♥"
 	}
 
-	row := "  " + marker + num + fav + padRight(song.Title(), layout.titleW)
-	if layout.showArtist {
-		row += spaces(rowGap) + padRight(song.Singer(), layout.artistW) + " "
+	var b strings.Builder
+	// 前导 2 列：选中行最左侧是强调竖条。
+	if selected {
+		b.WriteString(paint("▌ ", colorAccent, true, bg, true))
+	} else {
+		b.WriteString("  ")
 	}
-	row += padLeft(song.DurationLabel(), rowDurW)
-	if layout.showBadge {
-		row += " " + badgeText(song)
+	// 标记 2 列
+	switch {
+	case isPlaying:
+		b.WriteString(paint(marker, colorGreen, true, bg, selected))
+	case selected:
+		b.WriteString(paint(marker, colorAccent, true, bg, true))
+	default:
+		b.WriteString(marker)
 	}
-	row = padRight(row, layout.width)
-
+	// 序号 4 列
 	switch {
 	case selected:
-		return styleSelected.Render(row)
+		b.WriteString(paint(num, colorAccent, true, bg, true))
 	case isPlaying:
-		return stylePlaying.Render(row)
+		b.WriteString(paint(num, colorGreen, true, bg, false))
+	case showRank && rank <= 3:
+		b.WriteString(paint(num, medalColor(rank), true, bg, false))
 	default:
-		return row
+		b.WriteString(paint(num, colorFaint, false, bg, false))
 	}
+	// 收藏 2 列
+	if fav == "♥" {
+		b.WriteString(paint("♥ ", colorAccent2, true, bg, selected))
+	} else {
+		b.WriteString(paint("  ", colorText, false, bg, selected))
+	}
+	// 曲名
+	titleFg := lipgloss.TerminalColor(colorText)
+	titleBold := false
+	switch {
+	case selected:
+		titleFg, titleBold = colorSelText, true
+	case isPlaying:
+		titleFg, titleBold = colorGreen, true
+	}
+	b.WriteString(paint(padRight(song.Title(), layout.titleW), titleFg, titleBold, bg, selected))
+	// 歌手
+	if layout.showArtist {
+		b.WriteString(paint(spaces(rowGap), colorMuted, false, bg, selected))
+		artistFg := lipgloss.TerminalColor(colorMuted)
+		if selected {
+			artistFg = colorSelSub
+		}
+		b.WriteString(paint(padRight(song.Singer(), layout.artistW), artistFg, false, bg, selected))
+		b.WriteString(paint(" ", colorMuted, false, bg, selected))
+	}
+	// 时长
+	durFg := lipgloss.TerminalColor(colorFaint)
+	if selected {
+		durFg = colorSelSub
+	}
+	b.WriteString(paint(padLeft(song.DurationLabel(), rowDurW), durFg, false, bg, selected))
+	// 来源
+	if layout.showBadge {
+		b.WriteString(paint(" ", colorMuted, false, bg, selected))
+		if selected {
+			b.WriteString(paint(sourceTag(song.SourceID, song.Badge(), rowBadgeW), colorSelText, false, bg, true))
+		} else {
+			b.WriteString(sourceTag(song.SourceID, song.Badge(), rowBadgeW))
+		}
+	}
+
+	row := b.String()
+	if gap := layout.width - styledWidth(row); gap > 0 {
+		row += paint(spaces(gap), colorText, false, bg, selected)
+	}
+	return row
 }
 
 // beatFrame 返回一个随 tick 变化的播放指示符。
@@ -514,15 +743,41 @@ func beatFrame(anim int) string {
 
 // ---- 播放条 ----
 
+// volumeMeter 返回 10 格音量条。
+func volumeMeter(volume float64) string {
+	volume = clampFloat(volume, 0, 1)
+	filled := clampInt(int(volume*10+0.5), 0, 10)
+	on := lipgloss.NewStyle().Foreground(colorAccent).Render(strings.Repeat("▮", filled))
+	off := styleFaint.Render(strings.Repeat("▯", 10-filled))
+	return on + off
+}
+
+// viewPlayerBar 渲染底部两行播放条：上面是整宽进度线，下面是控制条。
 func (a *App) viewPlayerBar() string {
-	separator := styleFaint.Render(strings.Repeat("─", maxInt(a.width, 10)))
+	w := a.width
 	st := a.frameStatus()
 
+	// 第一行：进度线（整宽，鼠标按下即跳转并开始拖动）。
+	var progress string
 	if st.Song == nil {
-		line := " " + styleMuted.Render("♪ 未在播放") +
-			styleFaint.Render("   ·   enter 播放 · v 播放页 · i 详情 · 2 排行榜 · ? 帮助")
-		bar := " " + styleBarOff.Render(strings.Repeat("─", maxInt(a.width-1, 4)))
-		return separator + "\n" + padStyled(line, a.width) + "\n" + bar
+		progress = styleBorder.Render(strings.Repeat("─", w))
+	} else {
+		progress = gradientBar(w, playRatio(st), st.State == media.StatePlaying)
+		if st.State == media.StateError {
+			progress = styleError.Render(truncate("播放失败："+st.Message+"   按 e 查看 · enter 重试", w))
+		}
+		a.bottomBar = barHit{row: a.bodyHeight(), x0: 0, x1: w - 1}
+	}
+
+	// 第二行：控制条。
+	if st.Song == nil {
+		left := " " + styleMuted.Render("♪ 未在播放")
+		hint := keyHints("enter", "播放", "v", "播放页", "i", "详情", "3", "排行榜", "?", "帮助")
+		mid := left
+		if gap := w - styledWidth(left) - styledWidth(hint) - 1; gap > 0 {
+			mid = left + spaces(gap) + hint
+		}
+		return progress + "\n" + padStyled(mid, w)
 	}
 
 	icon, iconStyle := "▶", stylePlaying
@@ -530,55 +785,57 @@ func (a *App) viewPlayerBar() string {
 	case media.StatePaused:
 		icon, iconStyle = "❚❚", styleAccent
 	case media.StateLoading:
-		icon, iconStyle = "◌", styleAccent
+		icon, iconStyle = "◌", styleCyan
 	case media.StateError:
 		icon, iconStyle = "✕", styleError
 	case media.StateFinished:
 		icon, iconStyle = "■", styleMuted
 	}
 
-	left := " " + iconStyle.Render(icon) + " " + styleAccent.Render(truncate(st.Song.Title(), 34)) +
-		styleMuted.Render(" · "+truncate(st.Song.Singer(), 20))
+	// 左侧：状态 + 歌名 + 歌手 + 音质 + 来源胶囊。
+	left := " " + iconStyle.Render(icon) + " " +
+		styleBold.Render(truncate(st.Song.Title(), 24)) +
+		styleMuted.Render(" · "+truncate(st.Song.Singer(), 14))
 	if quality := st.Song.QualityLabel(); quality != "" {
 		left += styleFaint.Render("  " + quality)
 	}
-	left += styleFaint.Render("  [" + st.Song.Badge() + "]")
-	if st.Engine != "" {
-		left += styleFaint.Render(" " + st.Engine)
-	}
+	left += " " + sourceBadgePill(st.Song.SourceID, st.Song.Badge(), rowBadgeW)
+	leftLite := " " + iconStyle.Render(icon) + " " + styleBold.Render(truncate(st.Song.Title(), 18))
 
-	// 加载中显示阶段；出错时原因在下方单独展示，这里不复述。
-	if st.Message != "" && st.State != media.StateError {
-		left += styleMuted.Render("  " + truncate(st.Message, 46))
-	}
+	// 右侧：时间 + 音量。
+	clockText := fmt.Sprintf("%s / %s", clock(st.Position), clock(st.Duration))
+	rightFull := styleMuted.Render(clockText) + "  " + volumeMeter(st.Volume) + " " +
+		styleMuted.Render(fmt.Sprintf("%3.0f%%", st.Volume*100))
+	rightLite := styleMuted.Render(clockText)
 
-	right := fmt.Sprintf("%s / %s  vol %3.0f%% ", clock(st.Position), clock(st.Duration), st.Volume*100)
-	gap := a.width - styledWidth(left) - styledWidth(right)
-	if gap < 1 {
-		right = fmt.Sprintf("%s/%s ", clock(st.Position), clock(st.Duration))
-		gap = a.width - styledWidth(left) - styledWidth(right)
-	}
-	if gap < 0 {
-		gap = 0
-	}
-	line := left + spaces(gap) + styleMuted.Render(right)
+	// 中间：传输控制。
+	controls := styleAccent.Render("⏮") + "  " +
+		iconStyle.Render(map[bool]string{true: "⏸", false: "⏯"}[st.State == media.StatePlaying]) +
+		"  " + styleAccent.Render("⏭")
 
-	barWidth := maxInt(a.width-1, 4)
-	a.bottomBar = barHit{row: a.bodyHeight() + 2 + bodyRowOffset, x0: 1, x1: barWidth}
-	ratio := 0.0
-	if st.Duration > 0 {
-		ratio = float64(st.Position) / float64(st.Duration)
+	line := ""
+	switch {
+	case w >= 96:
+		inner := w - styledWidth(left) - styledWidth(rightFull) - styledWidth(controls)
+		if inner >= 2 {
+			gapL := inner / 2
+			line = left + spaces(gapL) + controls + spaces(inner-gapL) + rightFull
+		}
 	}
-	ratio = clampFloat(ratio, 0, 1)
-	filled := clampInt(int(ratio*float64(barWidth)), 0, barWidth)
-
-	bar := " " + styleBarOn.Render(strings.Repeat("━", filled)) +
-		styleBarOff.Render(strings.Repeat("─", barWidth-filled))
-	if st.State == media.StateError {
-		bar = " " + styleError.Render(truncate("播放失败："+st.Message+"   按 e 查看原因 / enter 重试", barWidth))
+	if line == "" {
+		gap := w - styledWidth(left) - styledWidth(rightLite)
+		if gap >= 2 {
+			line = left + spaces(gap) + rightLite
+		} else {
+			gap = w - styledWidth(leftLite) - styledWidth(rightLite)
+			if gap >= 2 {
+				line = leftLite + spaces(gap) + rightLite
+			} else {
+				line = leftLite
+			}
+		}
 	}
-
-	return separator + "\n" + line + "\n" + bar
+	return progress + "\n" + padStyled(line, w)
 }
 
 // ---- 状态栏 ----
@@ -609,37 +866,48 @@ func (a *App) viewStatusBar() string {
 			body = styleNotice.Render(text)
 		}
 	case a.tab == TabSearch && a.search.focus:
-		body = styleFaint.Render(truncate(" 输入模式：enter 搜索 · esc 退回列表 · / 重新输入", bodyW))
-	case a.detail.open:
-		body = styleFaint.Render(truncate(" enter 播放 · f 收藏 · a 队列 · j/k 滚动歌词 · esc 返回", bodyW))
+		body = keyHints("enter", "搜索", "esc", "退回列表", "/", "重新输入")
 	default:
-		body = styleFaint.Render(truncate(" "+a.statusHint(), bodyW))
+		body = a.statusHint()
+	}
+	if bw := styledWidth(body); bw > bodyW {
+		body = ansi.Truncate(body, bodyW, "")
 	}
 
 	gap := maxInt(a.width-styledWidth(body)-quitW, 0)
 	return body + spaces(gap) + styleFaint.Render(quit)
 }
 
-// statusHint 根据终端宽度给出底部快捷键提示。
+// statusHint 根据终端宽度与当前页面给出底部快捷键提示。
 func (a *App) statusHint() string {
 	if a.now.open {
 		switch {
 		case a.width < 60:
-			return "space 暂停 · n/p 切歌 · esc 返回"
+			return keyHints("space", "暂停", "n/p", "切歌", "esc", "返回")
 		case a.width < 96:
-			return "space 暂停 · n/p 切歌 · [/] 快进 · +/- 音量 · esc 返回"
+			return keyHints("space", "暂停", "n/p", "切歌", "[/]", "快进", "+/-", "音量", "esc", "返回")
 		default:
-			return "space 暂停/继续 · n/p 切歌 · [/] 快退/快进 5s · +/- 音量 · f 收藏 · a 队列 · esc 返回"
+			return keyHints("space", "暂停/继续", "n/p", "切歌", "[/]", "快退/快进 5s", "+/-", "音量", "f", "收藏", "esc", "返回")
+		}
+	}
+	if a.tab == TabDiscover {
+		switch {
+		case a.width < 60:
+			return keyHints("↑↓", "选择", "→", "下一栏", "s", "换源", "?", "帮助")
+		case a.width < 96:
+			return keyHints("↑↓", "选择", "←/→", "切换栏", "enter", "进入", "s", "换源")
+		default:
+			return keyHints("↑↓", "选择", "←/→", "切换 分类/歌单/歌曲", "enter", "播放", "s", "换源", "r", "刷新", "?", "帮助")
 		}
 	}
 	if a.tab == TabRank {
 		switch {
 		case a.width < 60:
-			return "↑↓ 选榜 · → 歌曲 · s 换源 · ? 帮助"
+			return keyHints("↑↓", "选榜", "→", "歌曲", "s", "换源", "?", "帮助")
 		case a.width < 96:
-			return "↑↓ 选榜单 · → 进歌曲 · s 换源 · i 详情 · ? 帮助"
+			return keyHints("↑↓", "选榜单", "→", "进歌曲", "s", "换源", "i", "详情")
 		default:
-			return "↑↓ 选榜单 · → 或 enter 进歌曲 · enter 播放 · s 换源 · i 详情 · esc 返回 · ? 帮助"
+			return keyHints("↑↓", "选榜单", "→/enter", "进歌曲", "enter", "播放", "s", "换源", "i", "详情", "?", "帮助")
 		}
 	}
 	// 播放中优先显示控制键与播放页入口。
@@ -647,19 +915,19 @@ func (a *App) statusHint() string {
 	switch {
 	case a.width < 60:
 		if playing {
-			return "space 暂停 · v 播放页 · ?帮助"
+			return keyHints("space", "暂停", "v", "播放页", "?", "帮助")
 		}
-		return "1搜索 2排行 3历史 4收藏 · ?帮助"
+		return keyHints("1-5", "切换页面", "?", "帮助")
 	case a.width < 96:
 		if playing {
-			return "space 暂停 · n/p 切歌 · v 播放页 · i 详情 · ? 帮助"
+			return keyHints("space", "暂停", "n/p", "切歌", "v", "播放页", "i", "详情", "?", "帮助")
 		}
-		return "1 搜索 · 2 排行 · 3 历史 · 4 收藏 · i 详情 · ? 帮助"
+		return keyHints("1-5", "切换页面", "/", "搜索", "enter", "播放", "?", "帮助")
 	default:
 		if playing {
-			return "space 暂停/继续 · n/p 切歌 · v 播放页 · i 详情 · o 排序 · esc 返回 · ? 帮助"
+			return keyHints("space", "暂停/继续", "n/p", "切歌", "v", "播放页", "i", "详情", "o", "排序", "?", "帮助")
 		}
-		return "1 搜索 · 2 排行(榜单) · 3 历史 · 4 收藏 · / 搜索 · enter 播放 · i 详情 · o 排序 · esc 返回 · ? 帮助"
+		return keyHints("1-5", "切换页面", "/", "搜索", "enter", "播放", "i", "详情", "o", "排序", "?", "帮助")
 	}
 }
 
@@ -667,28 +935,29 @@ func (a *App) statusHint() string {
 
 func (a *App) viewHelp(w, h int) string {
 	entries := [][2]string{
-		{"1 / 2 / 3 / 4", "切换 搜索 / 排行(榜单) / 历史 / 收藏"},
+		{"1 ~ 5", "切换 推荐 / 搜索 / 排行 / 历史 / 收藏"},
 		{"tab, shift+tab", "循环切换标签页"},
+		{"← / →", "推荐页切换 分类 / 歌单 / 歌曲；其它页快退快进 5 秒"},
 		{"/", "聚焦搜索框"},
-		{"enter", "播放选中歌曲（详情页内同样可播放）"},
-		{"i / v", "歌曲详情（信息卡 + 粒子盘） / 正在播放（全屏粒子视觉 + 跟随歌词）"},
+		{"enter", "播放选中歌曲（推荐页里逐栏进入）"},
+		{"i / v", "歌曲详情（高清封面 + 信息卡 + 歌词） / 正在播放（全屏封面 + 跟随歌词）"},
 		{"esc", "返回上一步；在主界面连按两次退出（等同 q）"},
 		{"o / O", "搜索结果切换排序字段 / 方向"},
 		{"A", "从列表第一首开始连续播放"},
 		{"a", "把选中歌曲加入播放队列"},
 		{"space", "暂停 / 继续"},
 		{"n / p", "下一首 / 上一首"},
-		{"← / → 或 [ / ]", "后退 / 前进 5 秒（排行榜页←/→切栏）"},
+		{"[ / ]", "后退 / 前进 5 秒"},
 		{"- / =", "音量 -5% / +5%"},
 		{"f", "收藏 / 取消收藏"},
 		{"d", "删除历史 / 取消收藏"},
 		{"c", "清空播放历史"},
-		{"s", "选择音乐源：排行选平台，搜索选单源或全部"},
+		{"s", "选择音乐源：推荐页与排行页选平台，搜索页选单源或全部"},
 		{"r", "刷新当前列表"},
 		{"g / G", "跳到首行 / 末行；详情页里翻歌词"},
 		{"e", "查看播放失败原因"},
 		{"ctrl+l", "清屏重绘（画面有残影时用）"},
-		{"鼠标", "点标签切页 · 点行选中 · 双击进详情 · 滚轮滚动 · 点/拖进度条跳转"},
+		{"鼠标", "点导航切页 · 点来源胶囊换平台 · 点行选中 · 双击进详情 · 滚轮滚动 · 点/拖进度条跳转"},
 		{"? / esc", "打开 / 关闭帮助"},
 		{"q, ctrl+c", "退出播放器"},
 	}
@@ -697,9 +966,9 @@ func (a *App) viewHelp(w, h int) string {
 	if w < 60 {
 		keyW = 8
 	}
-	lines := []string{"快捷键"}
+	lines := []string{"快捷键", ""}
 	for _, entry := range entries {
-		lines = append(lines, padRight(entry[0], keyW)+" "+entry[1])
+		lines = append(lines, styleAccent.Render(padRight(entry[0], keyW))+" "+entry[1])
 	}
 
 	box := overlayBox(styleAccent, lines, w, h)
@@ -800,4 +1069,81 @@ func padStyled(s string, w int) string {
 		return s + spaces(gap)
 	}
 	return s
+}
+
+// noLineStart 判断标点是否不该出现在行首（中文排版避头点）。
+func noLineStart(r rune) bool {
+	switch r {
+	case '，', '。', '、', '；', '：', '！', '？', '）', '》', '」', '』', '】', '…', '—',
+		',', '.', ';', ':', '!', '?', ')', ']', '}':
+		return true
+	}
+	return false
+}
+
+// wrapText 按显示宽度把文本折成最多 maxLines 行，超出部分在末行加省略号。
+// 会避开行首标点：标点放不下时把上一行最后一个字一起带到下一行。
+func wrapText(s string, w, maxLines int) []string {
+	if w < 2 || maxLines < 1 {
+		return nil
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var lines []string
+	var cur []rune
+	curW := 0
+	truncated := false
+	flush := func() {
+		lines = append(lines, string(cur))
+		cur = cur[:0]
+		curW = 0
+	}
+	for _, r := range s {
+		if r == '\n' {
+			flush()
+			if len(lines) >= maxLines {
+				truncated = true
+				break
+			}
+			continue
+		}
+		rw := ansi.StringWidth(string(r))
+		if curW+rw > w && len(cur) > 0 {
+			var carry []rune
+			if noLineStart(r) && len(cur) > 1 {
+				last := cur[len(cur)-1]
+				carry = append(carry, last)
+				curW -= ansi.StringWidth(string(last))
+				cur = cur[:len(cur)-1]
+			}
+			flush()
+			if len(lines) >= maxLines {
+				truncated = true
+				break
+			}
+			for _, cr := range carry {
+				cur = append(cur, cr)
+				curW += ansi.StringWidth(string(cr))
+			}
+		}
+		cur = append(cur, r)
+		curW += rw
+	}
+	if !truncated && len(cur) > 0 {
+		if len(lines) < maxLines {
+			lines = append(lines, string(cur))
+		} else {
+			truncated = true
+		}
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		truncated = true
+	}
+	if truncated && len(lines) > 0 {
+		lines[len(lines)-1] = truncate(lines[len(lines)-1]+"…", w)
+	}
+	return lines
 }

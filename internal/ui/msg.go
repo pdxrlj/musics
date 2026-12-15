@@ -64,3 +64,28 @@ type lyricsMsg struct {
 	text string
 	err  error
 }
+
+// discoverCatsMsg 推荐页分类目录加载完成。
+type discoverCatsMsg struct {
+	sourceID string
+	cats     []model.PlaylistCategory
+	err      error
+}
+
+// discoverPlaylistsMsg 推荐分类下的歌单加载完成。
+type discoverPlaylistsMsg struct {
+	sourceID  string
+	catID     string
+	catName   string
+	playlists []model.Playlist
+	err       error
+}
+
+// discoverSongsMsg 推荐歌单歌曲加载完成。
+type discoverSongsMsg struct {
+	sourceID     string
+	playlistID   string
+	playlistName string
+	songs        []catalog.Song
+	err          error
+}

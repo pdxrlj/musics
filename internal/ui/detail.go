@@ -26,18 +26,18 @@ type detailPane struct {
 
 // detailSizes 根据可用空间挑选封面与歌词区的行数分配。
 func detailSizes(w, h int) (coverW, coverH, lyricRows int) {
-	// 一个字符格 = 上下两个像素，40x18 的框实际是 38x36 像素的缩略图。
+	// 字符格约 1:2，封面宽取 2×高-2 左右，内部像素才接近正方形。
 	switch {
 	case w < 40:
-		coverW, coverH = 11, 5
+		coverW, coverH = 9, 5
 	case w < 64:
-		coverW, coverH = 17, 6
+		coverW, coverH = 13, 6
 	case w >= 110 && h >= 46:
-		coverW, coverH = 40, 18
+		coverW, coverH = 38, 18
 	case w >= 88 && h >= 34:
-		coverW, coverH = 30, 14
+		coverW, coverH = 28, 14
 	default:
-		coverW, coverH = 24, 10
+		coverW, coverH = 22, 10
 	}
 	// 高度紧张时先压缩封面，至少保留 2 行歌词；再不够就隐藏歌词区。
 	for coverH > 3 && h-(1+coverH+2) < 2 {
@@ -76,9 +76,14 @@ func (a *App) detailLyrics() ([]string, int) {
 	return lyricLines(a.detail.lyrics), -1
 }
 
-// detailArt 返回详情页左侧的视觉框：用旋转色相的粒子圆盘替掉像素化大封面，
-// 只在当前正在播放这首歌时动画；框太小装不下圆盘时退回按来源生成的字符图样。
+// detailArt 返回详情页左侧的视觉框：有真实专辑封面时按终端协议画高清封面
+// （Kitty 协议或象限块，外圈带从封面取色的渐变边框），否则退回粒子圆盘 / 字符图样。
 func (a *App) detailArt(song catalog.Song, w, h int) []string {
+	if a.hasCover(song.Key()) {
+		if art := a.artBlock(song.Key(), song.SourceID, w, h); len(art) == h {
+			return art
+		}
+	}
 	st := a.status
 	playing := st.Song != nil && st.Song.Key() == song.Key() && st.State == media.StatePlaying
 	if box := visualBox(a.anim, w, h, playing, nowHueSeed(song)); len(box) == h {
@@ -117,15 +122,19 @@ func (a *App) syncDetailFollow(st media.Status) {
 	a.detail.scroll = clampInt(active-(rows-1)/2, 0, maxInt(len(timeline)-rows, 0))
 }
 
-// viewDetail 渲染二级页：左侧粒子视觉盘 + 右侧完整信息 + 下方跟随歌词。
+// viewDetail 渲染二级页：左侧高清封面 / 粒子视觉盘 + 右侧完整信息 + 下方跟随歌词。
 func (a *App) viewDetail(w, h int) string {
 	song := a.detail.song
 	coverW, coverH, lyricRows := a.detailLayout(w, h)
 
+	right := ""
+	if quality := song.QualityLabel(); quality != "" {
+		right = styleMuted.Render(quality) + styleFaint.Render(" · ") + styleFaint.Render(song.DurationLabel()+" ")
+	} else {
+		right = styleFaint.Render(song.DurationLabel() + " ")
+	}
 	lines := make([]string, 0, h)
-	lines = append(lines, padStyled(
-		styleSectionTitle.Render(" ♪ 歌曲详情")+
-			styleFaint.Render("   i / esc 返回列表 · ↑↓ 也可以回列表"), w))
+	lines = append(lines, a.viewPageHeader("歌曲详情", "i / esc 返回列表", right, w))
 
 	art := a.detailArt(song, coverW, coverH)
 	infoW := minInt(maxInt(w-coverW-4, 12), detailInfoMaxW)
@@ -136,7 +145,7 @@ func (a *App) viewDetail(w, h int) string {
 		lines = append(lines, padStyled(lead+row, w))
 	}
 
-	lines = append(lines, styleFaint.Render(strings.Repeat("─", maxInt(w, 8))))
+	lines = append(lines, auroraRule(w))
 
 	lyrics, active := a.detailLyrics()
 	if lyricRows <= 0 {
@@ -144,7 +153,7 @@ func (a *App) viewDetail(w, h int) string {
 	}
 
 	hint, hintStyle := detailHint(a.detail, lyrics, active)
-	head := styleSectionTitle.Render(" 歌词")
+	head := styleSectionTitle.Render(" ♪ 歌词")
 	head += hintStyle.Render("  " + truncate(hint, maxInt(w-styledWidth(head)-3, 8)))
 	lines = append(lines, padStyled(head, w))
 
@@ -185,17 +194,24 @@ func detailHint(pane detailPane, lyrics []string, active int) (string, lipgloss.
 	}
 }
 
-// detailLyricRow 渲染一行歌词：当前行高亮并带标记，已唱过的行淡出。
+// detailLyricRow 渲染一行歌词：当前行带底色高亮，已唱过的行淡出。
 func (a *App) detailLyricRow(text string, idx, active, w int) string {
-	text = truncate(text, maxInt(w-4, 8))
+	text = truncate(text, maxInt(w-8, 8))
 	switch {
 	case idx == active:
-		return padStyled(styleLyricActive.Render("♪ "+text), w)
+		return padStyled("  "+styleLyricBand.Render(" ♪ "+text+" "), w)
 	case active >= 0 && idx < active:
 		return padStyled(styleFaint.Render("  "+text), w)
 	default:
 		return padStyled(styleLyric.Render("  "+text), w)
 	}
+}
+
+// detailKV 渲染一行「标签 + 值」，标签淡显、值用正文色。
+func detailKV(label, value string, width int) string {
+	labelText := label + "  "
+	valW := maxInt(width-textWidth(labelText), 4)
+	return styleFaint.Render(labelText) + styleText.Render(truncate(value, valW))
 }
 
 // detailInfo 生成详情页右侧的信息块，行数与封面高度对齐。
@@ -215,9 +231,9 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 
 	lines := []string{
 		styleAccent.Render(truncate("♪ "+song.Title(), width)),
-		styleMuted.Render(truncate("歌手  "+song.Singer(), width)),
-		styleMuted.Render(truncate("专辑  "+album, width)),
-		styleFaint.Render(truncate("来源  "+song.Badge()+" · "+song.DurationLabel()+" · "+quality+" · "+format, width)),
+		detailKV("歌手", song.Singer(), width),
+		detailKV("专辑", album, width),
+		detailKV("来源", song.Badge()+" · "+song.DurationLabel()+" · "+quality+" · "+format, width),
 	}
 
 	st := a.status

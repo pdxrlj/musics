@@ -258,8 +258,9 @@ type pickerItem struct {
 
 // pickerGeometry 记录浮层选项在屏幕上的位置，供鼠标命中。
 type pickerGeometry struct {
-	top   int
-	count int
+	top   int // 第一个可见选项的整屏行号
+	count int // 当前可见的选项数
+	start int // 可见区从第几个选项开始（选项多于可显示行数时滚动）
 }
 
 // sourcePicker 是来源选择浮层的状态。
@@ -269,25 +270,22 @@ type sourcePicker struct {
 	geom   pickerGeometry
 }
 
-// rankWindow 返回榜单目录可见区间的起止下标。
-func (r *rankPane) rankWindow(visible int) (int, int) {
-	if visible <= 0 || len(r.lists) == 0 {
+// scrollWindow 按选中下标与滚动偏移计算可见区间，并把偏移修正到合法范围。
+func scrollWindow(sel, off *int, total, visible int) (int, int) {
+	if visible <= 0 || total == 0 {
 		return 0, 0
 	}
-	if r.listSel < r.listOff {
-		r.listOff = r.listSel
+	if *sel < *off {
+		*off = *sel
 	}
-	if r.listSel >= r.listOff+visible {
-		r.listOff = r.listSel - visible + 1
+	if *sel >= *off+visible {
+		*off = *sel - visible + 1
 	}
-	if r.listOff < 0 {
-		r.listOff = 0
+	if *off < 0 {
+		*off = 0
 	}
-	start := clampInt(r.listOff, 0, len(r.lists))
-	end := start + visible
-	if end > len(r.lists) {
-		end = len(r.lists)
-	}
+	start := clampInt(*off, 0, total)
+	end := minInt(start+visible, total)
 	return start, end
 }
 

@@ -30,7 +30,8 @@ func main() {
 		check    = flag.Bool("check", false, "只做接口与数据库自检，不启动 TUI")
 		play     = flag.Bool("play", false, "配合 --check 额外验证 取流→缓存→解码→播放（会短暂出声）")
 		showVer  = flag.Bool("version", false, "输出版本号后退出")
-		cover    = flag.String("cover", "auto", "专辑封面：auto 有真封面图时用半块字符画，off 不用真图")
+		cover    = flag.String("cover", "auto", "专辑封面：auto 有真封面图时渲染，off 不用真图只用字符封面")
+		image    = flag.String("image", "auto", "封面高清图协议：auto 自动探测 / kitty / quadrant 象限块 / off 关闭（也可用环境变量 MUSIC_TUI_IMAGE）")
 	)
 	flag.Parse()
 
@@ -74,10 +75,19 @@ func main() {
 		tea.WithMouseCellMotion(), // 开启鼠标：点标签、点行、滚轮、拖进度条
 	}
 
-	// 封面模式：真实封面一律用半块字符画渲染，走字符流，不碰终端图形协议。
+	// 封面模式：真实封面一律用字符流/图形协议渲染，不走会推进光标的 Sixel。
 	switch strings.ToLower(strings.TrimSpace(*cover)) {
 	case "off", "none":
 		app.SetCoverArt(false)
+	default:
+		// 终端图像协议：auto 时优先读环境变量，再按 TERM / TERM_PROGRAM 探测。
+		mode := strings.TrimSpace(*image)
+		if strings.EqualFold(mode, "auto") || mode == "" {
+			if env := strings.TrimSpace(os.Getenv("MUSIC_TUI_IMAGE")); env != "" {
+				mode = env
+			}
+		}
+		app.SetImageMode(mode)
 	}
 
 	program := tea.NewProgram(app, opts...)

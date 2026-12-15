@@ -58,9 +58,9 @@ type shotScene struct {
 // shotRender 按 View 的拼装顺序渲染整屏，状态由场景直接注入。
 func shotRender(app *App, w, h int) string {
 	app.width, app.height = w, h
+	app.artReq = artRequest{}
 	out := lipgloss.JoinVertical(lipgloss.Left,
-		app.viewHeader(),
-		app.viewBody(),
+		app.viewMainArea(),
 		app.viewPlayerBar(),
 		app.viewStatusBar(),
 	)
@@ -69,6 +69,18 @@ func shotRender(app *App, w, h int) string {
 
 func shotScenes() []shotScene {
 	return []shotScene{
+		{
+			name: "discover", width: 120, height: 34,
+			setup: func(app *App) {
+				app.tab = TabDiscover
+				songs := shotSongs()
+				shotDiscover(app, songs)
+				app.queue.Set(songs, 1)
+				app.favorites[songs[1].Key()] = true
+				shotPlaying(app, songs[1], 71*time.Second)
+				shotCovers(app, songs)
+			},
+		},
 		{
 			name: "search", width: 120, height: 34,
 			setup: func(app *App) {
@@ -86,23 +98,28 @@ func shotScenes() []shotScene {
 			},
 		},
 		{
-			name: "rank", width: 120, height: 34,
+			name: "rank", width: 120, height: 36,
 			setup: func(app *App) {
 				app.tab = TabRank
+				app.rank.srcIdx = 0
 				app.rank.lists = []model.TopList{
-					{ID: hotListID, Name: "热门单曲"},
-					{ID: "8888", Name: "酷狗TOP500"},
-					{ID: "6666", Name: "酷狗飙升榜"},
-					{ID: "2666", Name: "华语新歌榜"},
-					{ID: "6669", Name: "每周推荐"},
+					{ID: hotListID, Name: "热门单曲", Source: "kugou", Extra: map[string]string{"group": "热门"}},
+					{ID: "8888", Name: "酷狗TOP500", Source: "kugou", TrackCount: 500, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "特色榜"},
+						Description: "酷狗音乐最权威的收听风向标，每天更新，汇聚全站播放量最高的 500 首歌曲。"},
+					{ID: "6666", Name: "酷狗飙升榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "特色榜"}},
+					{ID: "2666", Name: "华语新歌榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每周更新", Extra: map[string]string{"group": "特色榜"}},
+					{ID: "6669", Name: "每周推荐", Source: "kugou", TrackCount: 50, UpdateFrequency: "每周更新", Extra: map[string]string{"group": "主题榜"}},
+					{ID: "1234", Name: "抖音热歌榜", Source: "kugou", TrackCount: 100, UpdateFrequency: "每天更新", Extra: map[string]string{"group": "主题榜"}},
 				}
-				app.rank.listName = "热门单曲"
+				app.rank.listSel = 1
+				app.rank.listName = "酷狗TOP500"
 				songs := shotSongs()
 				app.rank.songs.Set(songs)
 				app.rank.songs.cursor = 2
 				app.favorites[songs[0].Key()] = true
 				shotPlaying(app, songs[2], 128*time.Second)
 				shotCovers(app, songs)
+				app.coverImages[chartCoverKey(app.rank.lists[1])] = shotCoverArt(200, 200, 2)
 			},
 		},
 		{
@@ -143,6 +160,55 @@ func shotScenes() []shotScene {
 				app.syncDetailFollow(app.status)
 			},
 		},
+	}
+}
+
+// shotDiscover 填入推荐页的示例数据：汽水音乐的抖音热歌榜与推荐歌单。
+func shotDiscover(app *App, songs []catalog.Song) {
+	srcIdx := 0
+	for i, src := range app.discoverSources {
+		if src.ID == "soda" {
+			srcIdx = i
+		}
+	}
+	cats := []model.PlaylistCategory{
+		{ID: catalog.SodaChartsCategory, Name: "抖音热歌榜", Group: "推荐", Source: "soda", Extra: map[string]string{"virtual": "1"}},
+		{ID: catalog.SodaMixCategory, Name: "汽水推荐歌单", Group: "推荐", Source: "soda", Extra: map[string]string{"virtual": "1"}},
+		{ID: "0", Name: "每日推荐", Group: "推荐", Source: "soda"},
+		{ID: "14", Name: "流行", Group: "曲风", Source: "soda"},
+		{ID: "8", Name: "华语", Group: "曲风", Source: "soda"},
+		{ID: "9", Name: "欧美", Group: "曲风", Source: "soda"},
+		{ID: "20", Name: "国风", Group: "曲风", Source: "soda"},
+		{ID: "18", Name: "民谣", Group: "曲风", Source: "soda"},
+		{ID: "15", Name: "摇滚", Group: "曲风", Source: "soda"},
+		{ID: "38", Name: "说唱", Group: "曲风", Source: "soda"},
+		{ID: "16", Name: "电子", Group: "曲风", Source: "soda"},
+		{ID: "19", Name: "R&B", Group: "曲风", Source: "soda"},
+		{ID: "69", Name: "治愈", Group: "场景", Source: "soda"},
+		{ID: "45", Name: "睡前", Group: "场景", Source: "soda"},
+		{ID: "40", Name: "学习", Group: "场景", Source: "soda"},
+	}
+	playlists := []model.Playlist{
+		{ID: "7036274230471712007", Name: "热歌榜", TrackCount: 50, Source: "soda", Description: "汽水音乐内每周热度最高的 50 首歌，抖音热门 BGM 都在这里"},
+		{ID: "7060812597884869927", Name: "新歌榜", TrackCount: 50, Source: "soda", Description: "近期发行的热度最高的 50 首新歌，每周四更新"},
+		{ID: "7061475546400005410", Name: "欧美榜", TrackCount: 50, Source: "soda", Description: "每周热度最高的 50 首外文歌曲"},
+		{ID: "7415959718721494311", Name: "音乐人歌曲榜", TrackCount: 25, Source: "soda", Description: "抖音音乐人开放平台上传歌曲，按每周站内热度排序"},
+	}
+	app.discover = discoverPane{
+		srcIdx:     srcIdx,
+		cats:       cats,
+		catSel:     0,
+		catsLoaded: true,
+		catName:    "抖音热歌榜",
+		playlists:  playlists,
+		plSel:      1,
+		songsName:  "新歌榜",
+	}
+	app.discover.songs.Set(songs)
+	app.discover.songs.cursor = 1
+	app.discover.songsFor = playlists[1].ID
+	for i, pl := range playlists {
+		app.coverImages[playlistCoverKey(pl)] = shotCoverArt(160, 160, i+1)
 	}
 }
 

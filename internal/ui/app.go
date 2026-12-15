@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -16,17 +17,18 @@ import (
 	"music_demo/internal/store"
 )
 
-// Tab 是顶部的四个功能页。
+// Tab 是顶部的五个功能页。
 type Tab int
 
 const (
-	TabSearch Tab = iota
+	TabDiscover Tab = iota
+	TabSearch
 	TabRank
 	TabHistory
 	TabFavorites
 )
 
-var tabTitles = []string{"搜索", "排行", "历史", "收藏"}
+var tabTitles = []string{"推荐", "搜索", "排行", "历史", "收藏"}
 
 // App 是 bubbletea 的根 Model。
 type App struct {
@@ -35,8 +37,9 @@ type App struct {
 	player *media.Player
 	queue  *catalog.Queue
 
-	sources     []*catalog.Source
-	rankSources []*catalog.Source
+	sources         []*catalog.Source
+	rankSources     []*catalog.Source
+	discoverSources []*catalog.Source
 
 	width     int
 	height    int
@@ -44,13 +47,14 @@ type App struct {
 	showHelp  bool
 	showError bool
 
-	search  searchPane
-	rank    rankPane
-	history libraryPane
-	favs    libraryPane
-	detail  detailPane
-	picker  sourcePicker
-	now     nowPane
+	search   searchPane
+	rank     rankPane
+	discover discoverPane
+	history  libraryPane
+	favs     libraryPane
+	detail   detailPane
+	picker   sourcePicker
+	now      nowPane
 
 	favorites    map[string]bool
 	lyricsCache  map[string]string
@@ -62,8 +66,14 @@ type App struct {
 	needRankHint bool
 	mouse        mouseState
 	anim         int
-	nowBar       barHit     // 播放页进度条的屏幕位置，每帧重新登记
-	bottomBar    barHit     // 底部播放条进度行的屏幕位置
+	nowBar       barHit // 播放页进度条的屏幕位置，每帧重新登记
+	bottomBar    barHit // 底部播放条进度行的屏幕位置
+	discoverGeom discoverGeom
+	rankGeom     rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
+	artReq       artRequest
+	imgProto     imageProtocol // 终端封面图渲染协议
+	imgPlaced    imgPlacement  // Kitty 模式下当前已画在终端上的图
+	imgNextID    int
 	drag         *dragState // 正在拖动进度条时的会话状态
 	tabStack     []Tab      // 标签页来路，供 esc 回退
 	escAt        time.Time  // 上一次在根层按 esc 的时间，用于二次确认退出
@@ -84,12 +94,27 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 	input.Prompt = "› "
 	input.Placeholder = "输入歌名 / 歌手，回车搜索"
 	input.CharLimit = 64
+	input.PromptStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	input.PlaceholderStyle = lipgloss.NewStyle().Foreground(colorFaint)
+	input.TextStyle = lipgloss.NewStyle().Foreground(colorText)
+	input.Cursor.Style = lipgloss.NewStyle().Foreground(colorAccent2)
 
 	sources := cat.Sources()
 	var rankSources []*catalog.Source
+	var discoverSources []*catalog.Source
 	for _, src := range sources {
 		if src.HasRanking() {
 			rankSources = append(rankSources, src)
+		}
+		if src.HasDiscover() {
+			discoverSources = append(discoverSources, src)
+		}
+	}
+	// 汽水音乐（抖音生态）排第一，默认打开它的推荐页。
+	for i, src := range discoverSources {
+		if src.ID == "soda" && i > 0 {
+			discoverSources = append([]*catalog.Source{src}, append(discoverSources[:i], discoverSources[i+1:]...)...)
+			break
 		}
 	}
 
@@ -100,22 +125,25 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 	}
 
 	return &App{
-		cat:          cat,
-		store:        st,
-		player:       player,
-		queue:        &catalog.Queue{},
-		sources:      sources,
-		rankSources:  rankSources,
-		search:       searchPane{input: input, sourceIdx: -1},
-		history:      libraryPane{kind: kindHistory},
-		favs:         libraryPane{kind: kindFavorites},
-		favorites:    map[string]bool{},
-		lyricsCache:  map[string]string{},
-		coverImages:  map[string]image.Image{},
-		coverLines:   map[string][]string{},
-		coverTried:   map[string]bool{},
-		coverDir:     coverCacheDir(st),
-		needRankHint: needRankHint,
+		cat:             cat,
+		store:           st,
+		player:          player,
+		queue:           &catalog.Queue{},
+		sources:         sources,
+		rankSources:     rankSources,
+		discoverSources: discoverSources,
+		search:          searchPane{input: input, sourceIdx: -1},
+		discover:        discoverPane{srcIdx: 0},
+		history:         libraryPane{kind: kindHistory},
+		favs:            libraryPane{kind: kindFavorites},
+		favorites:       map[string]bool{},
+		lyricsCache:     map[string]string{},
+		coverImages:     map[string]image.Image{},
+		coverLines:      map[string][]string{},
+		coverTried:      map[string]bool{},
+		coverDir:        coverCacheDir(st),
+		needRankHint:    needRankHint,
+		imgProto:        detectImageProtocol(),
 	}
 }
 
@@ -127,6 +155,7 @@ func (a *App) Init() tea.Cmd {
 	return tea.Batch(
 		textinput.Blink,
 		tickCmd(),
+		a.ensureTabLoaded(),
 		a.loadFavoritesCmd(),
 		a.loadLibraryCmd(kindHistory),
 		a.loadLibraryCmd(kindFavorites),
@@ -165,6 +194,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.onRankLists(msg)
 	case rankSongsMsg:
 		return a.onRankSongs(msg)
+	case discoverCatsMsg:
+		return a.onDiscoverCats(msg)
+	case discoverPlaylistsMsg:
+		return a.onDiscoverPlaylists(msg)
+	case discoverSongsMsg:
+		return a.onDiscoverSongs(msg)
 	case libraryMsg:
 		return a.onLibrary(msg)
 	case favoriteKeysMsg:
@@ -321,7 +356,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.switchTab(Tab((int(a.tab) + 1) % len(tabTitles)))
 	case "shift+tab":
 		return a, a.switchTab(Tab((int(a.tab) + len(tabTitles) - 1) % len(tabTitles)))
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		return a, a.switchTab(Tab(int(key[0] - '1')))
 	case "j", "down":
 		return a, a.moveCursor(1)
@@ -366,12 +401,18 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		a.openSourcePicker()
 	case "left":
+		if a.tab == TabDiscover {
+			return a, a.discoverMoveFocus(-1)
+		}
 		if a.tab == TabRank {
 			a.rank.focus = 0
 		} else {
 			a.seekBy(-5 * time.Second)
 		}
 	case "right":
+		if a.tab == TabDiscover {
+			return a, a.discoverMoveFocus(1)
+		}
 		if a.tab == TabRank {
 			a.rank.focus = 1
 		} else {
@@ -453,6 +494,11 @@ func (a *App) handleEscape() tea.Cmd {
 
 func (a *App) activeList() *songList {
 	switch a.tab {
+	case TabDiscover:
+		if a.discover.focus == 2 {
+			return &a.discover.songs
+		}
+		return nil
 	case TabSearch:
 		return &a.search.list
 	case TabHistory:
@@ -469,12 +515,15 @@ func (a *App) activeList() *songList {
 }
 
 func (a *App) moveCursor(delta int) tea.Cmd {
+	if a.tab == TabDiscover {
+		return a.discoverMove(delta)
+	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		if len(a.rank.lists) == 0 {
 			return nil
 		}
 		a.rank.listSel = clampInt(a.rank.listSel+delta, 0, len(a.rank.lists)-1)
-		a.rank.rankWindow(a.listRows())
+		a.rankScrollWindow()
 		return a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
 	}
 	if list := a.activeList(); list != nil {
@@ -484,6 +533,10 @@ func (a *App) moveCursor(delta int) tea.Cmd {
 }
 
 func (a *App) jumpTop() {
+	if a.tab == TabDiscover {
+		a.discoverJump(-1 << 20)
+		return
+	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		a.rank.listSel = 0
 		if len(a.rank.lists) > 0 {
@@ -497,10 +550,14 @@ func (a *App) jumpTop() {
 }
 
 func (a *App) jumpBottom() {
+	if a.tab == TabDiscover {
+		a.discoverJump(1 << 20)
+		return
+	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		if len(a.rank.lists) > 0 {
 			a.rank.listSel = len(a.rank.lists) - 1
-			a.rank.rankWindow(a.listRows())
+			a.rankScrollWindow()
 			_ = a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
 		}
 		return
@@ -510,7 +567,41 @@ func (a *App) jumpBottom() {
 	}
 }
 
+// discoverJump 把当前聚焦栏的光标一次移到首/尾。
+func (a *App) discoverJump(delta int) {
+	d := &a.discover
+	switch d.focus {
+	case 0:
+		if len(d.cats) > 0 {
+			target := 0
+			if delta > 0 {
+				target = len(d.cats) - 1
+			}
+			_ = a.discoverMove(target - d.catSel)
+		}
+	case 1:
+		if len(d.playlists) > 0 {
+			target := 0
+			if delta > 0 {
+				target = len(d.playlists) - 1
+			}
+			_ = a.discoverMove(target - d.plSel)
+		}
+	default:
+		if d.songs.Len() > 0 {
+			if delta > 0 {
+				d.songs.MoveBottom(a.discoverSongRows())
+			} else {
+				d.songs.MoveTop()
+			}
+		}
+	}
+}
+
 func (a *App) enterPressed() tea.Cmd {
+	if a.tab == TabDiscover {
+		return a.discoverEnter()
+	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		a.rank.focus = 1
 		if a.rank.songs.Len() == 0 && len(a.rank.lists) > 0 {
@@ -670,7 +761,7 @@ func (a *App) loadRankSongsCmd(entry model.TopList) tea.Cmd {
 	src := a.rankSources[a.rank.srcIdx]
 	a.rank.loading = true
 	a.rank.listName = entry.Name
-	return func() tea.Msg {
+	loadSongs := func() tea.Msg {
 		var (
 			songs []catalog.Song
 			err   error
@@ -682,6 +773,19 @@ func (a *App) loadRankSongsCmd(entry model.TopList) tea.Cmd {
 		}
 		return rankSongsMsg{listName: entry.Name, songs: songs, err: err}
 	}
+	// 榜单封面异步取回后，右栏信息头会自动从字符封面换成高清图。
+	if coverCmd := a.loadChartCoverCmd(entry); coverCmd != nil {
+		return tea.Batch(loadSongs, coverCmd)
+	}
+	return loadSongs
+}
+
+// loadChartCoverCmd 异步取回榜单封面（只在有 Cover 且还没试过时发请求）。
+func (a *App) loadChartCoverCmd(entry model.TopList) tea.Cmd {
+	if entry.ID == hotListID || strings.TrimSpace(entry.Cover) == "" {
+		return nil
+	}
+	return a.loadURLCoverCmd(entry.Cover, chartCoverKey(entry))
 }
 
 func (a *App) loadLibraryCmd(kind libraryKind) tea.Cmd {
@@ -708,10 +812,14 @@ func (a *App) loadFavoritesCmd() tea.Cmd {
 
 func (a *App) ensureTabLoaded() tea.Cmd {
 	switch a.tab {
+	case TabDiscover:
+		if !a.discover.catsLoaded && !a.discover.catsLoading {
+			return a.loadDiscoverCatsCmd()
+		}
 	case TabRank:
 		if a.needRankHint {
 			a.needRankHint = false
-			a.setNotice("榜单入口：2 排行 · 左栏 ↑↓ 选榜单，→ 或 enter 进入歌曲，enter 播放，s 换平台")
+			a.setNotice("榜单入口：3 排行 · 左栏 ↑↓ 选榜单，→ 或 enter 进入歌曲，enter 播放，s 换平台")
 			if a.store != nil {
 				_ = a.store.SetSetting("hint_rank", "1")
 			}
@@ -735,6 +843,8 @@ func (a *App) ensureTabLoaded() tea.Cmd {
 
 func (a *App) reloadCmd() tea.Cmd {
 	switch a.tab {
+	case TabDiscover:
+		return a.loadDiscoverPlaylistsCmd()
 	case TabSearch:
 		return a.runSearchCmd()
 	case TabRank:
@@ -758,6 +868,13 @@ func (a *App) pickerItems() []pickerItem {
 		}
 		return items
 	}
+	if a.tab == TabDiscover {
+		items := make([]pickerItem, 0, len(a.discoverSources))
+		for i, src := range a.discoverSources {
+			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
+		}
+		return items
+	}
 	items := make([]pickerItem, 0, len(a.sources)+1)
 	items = append(items, pickerItem{name: "全部来源", idx: -1})
 	for i, src := range a.sources {
@@ -769,12 +886,19 @@ func (a *App) pickerItems() []pickerItem {
 // pickerCursor 返回当前生效来源在选项里的下标。
 func (a *App) pickerCursor() int {
 	for i, it := range a.pickerItems() {
-		if a.tab == TabRank {
+		switch a.tab {
+		case TabRank:
 			if it.idx == a.rank.srcIdx {
 				return i
 			}
-		} else if it.idx == a.search.sourceIdx {
-			return i
+		case TabDiscover:
+			if it.idx == a.discover.srcIdx {
+				return i
+			}
+		default:
+			if it.idx == a.search.sourceIdx {
+				return i
+			}
 		}
 	}
 	return 0
@@ -782,7 +906,7 @@ func (a *App) pickerCursor() int {
 
 // openSourcePicker 打开来源选择浮层（键盘 s 或点击左栏来源卡片）。
 func (a *App) openSourcePicker() {
-	if a.tab != TabSearch && a.tab != TabRank {
+	if a.tab != TabSearch && a.tab != TabRank && a.tab != TabDiscover {
 		a.setNotice("历史 / 收藏是本地数据，没有音乐源可选")
 		return
 	}
@@ -793,6 +917,10 @@ func (a *App) openSourcePicker() {
 	}
 	if a.tab == TabRank && len(items) == 1 {
 		a.setNotice("只有 " + items[0].name + " 支持排行榜")
+		return
+	}
+	if a.tab == TabDiscover && len(items) == 0 {
+		a.setNotice("当前没有支持推荐歌单的音乐源")
 		return
 	}
 	a.picker.open = true
@@ -838,6 +966,19 @@ func (a *App) applySourcePick(i int) tea.Cmd {
 	}
 	a.picker.open = false
 	item := items[i]
+
+	if a.tab == TabDiscover {
+		if item.idx == a.discover.srcIdx {
+			a.setNotice("推荐来源仍是「" + item.name + "」")
+			return nil
+		}
+		a.discover = discoverPane{
+			srcIdx:      clampInt(item.idx, 0, maxInt(len(a.discoverSources)-1, 0)),
+			catsLoading: true,
+		}
+		a.setNotice("推荐来源: " + item.name)
+		return a.loadDiscoverCatsCmd()
+	}
 
 	if a.tab == TabRank {
 		if item.idx == a.rank.srcIdx {
@@ -952,7 +1093,10 @@ func (a *App) onRankLists(msg rankListsMsg) (tea.Model, tea.Cmd) {
 	src, _ := a.cat.Source(msg.sourceID)
 	entries := make([]model.TopList, 0, len(msg.lists)+1)
 	if src != nil && src.HotFn != nil {
-		entries = append(entries, model.TopList{ID: hotListID, Name: "热门单曲", Source: msg.sourceID})
+		entries = append(entries, model.TopList{
+			ID: hotListID, Name: "热门单曲", Source: msg.sourceID,
+			Extra: map[string]string{"group": "热门"},
+		})
 	}
 	entries = append(entries, msg.lists...)
 	if len(entries) == 0 {
@@ -1030,45 +1174,61 @@ func (a *App) setNotice(text string) {
 
 // ---- 布局尺寸 ----
 
-const (
-	searchCoverW = 13 // 搜索页来源封面宽度
-	searchCoverH = 4  // 搜索页来源封面高度
-)
-
-func (a *App) bodyHeight() int {
-	h := a.height - 5 // 顶栏 1 + 播放条 3 + 状态栏 1
-	if h < 6 {
-		h = 6
+// mainHeight 返回主内容区可用的行数（侧边栏布局等于 bodyHeight，窄屏要扣掉顶部导航一行）。
+func (a *App) mainHeight() int {
+	if a.sidebarWidth() > 0 {
+		return a.bodyHeight()
 	}
-	return h
+	return maxInt(a.bodyHeight()-1, 1)
+}
+
+// rankHeaderRowsUsed 返回排行页右栏在歌曲列表之前多占的行数：
+// 榜单信息头（封面 + 简介）加上它与列头之间的空行；没选中榜单时为 0。
+func (a *App) rankHeaderRowsUsed() int {
+	bodyH := a.mainHeight() - 3 // 去掉页头 1 行与面板上下边框
+	if _, ok := a.rankSelectedEntry(); !ok {
+		return 0
+	}
+	hr := rankHeaderHeight(bodyH)
+	if hr == 0 {
+		return 0
+	}
+	return hr + 1
 }
 
 // listTop 返回第一个歌曲行在屏幕上的 Y 坐标（0 基），供鼠标命中与视图渲染共用。
 func (a *App) listTop() int {
-	const paneTop = 2 // 顶栏 1 + 面板上边框 1
-	if a.tab == TabSearch {
-		return paneTop + 1 + searchCoverH + 1 + 1 // 输入 + 封面 + 分隔线 + 列头
+	_, oy := a.mainOrigin()
+	switch a.tab {
+	case TabSearch:
+		return oy + 6 + a.searchHeroRows() // 页头 + 输入面板 3 行 + 结果面板顶边 + 预览区 + 列头
+	case TabHistory, TabFavorites:
+		return oy + 3 // 页头 + 面板顶边 + 列头
+	case TabRank:
+		return oy + 3 + a.rankHeaderRowsUsed() // 页头 + 面板顶边 + 榜单信息头 + 列头
+	default:
+		return oy + 3
 	}
-	return paneTop + 1 // 其他页面只有一行表头
 }
 
-// libraryRows 返回历史/收藏页可显示的歌曲行数（标题 1 行 + 面板边框 2 行）。
+// libraryRows 返回历史/收藏页可显示的歌曲行数。
 func (a *App) libraryRows() int {
-	return maxInt(a.bodyHeight()-3, 1)
+	return maxInt(a.mainHeight()-4, 1)
 }
 
 // listRows 返回列表可显示的歌曲行数。
 func (a *App) listRows() int {
-	inner := a.bodyHeight() - 2
-	if a.tab == TabSearch {
-		inner -= 1 + searchCoverH + 1 + 1
-	} else {
-		inner--
+	switch a.tab {
+	case TabDiscover:
+		return a.discoverSongRows()
+	case TabSearch:
+		return maxInt(a.mainHeight()-7-a.searchHeroRows(), 1)
+	case TabHistory, TabFavorites:
+		return a.libraryRows()
+	case TabRank:
+		return maxInt(a.mainHeight()-4-a.rankHeaderRowsUsed(), 1)
 	}
-	if inner < 1 {
-		inner = 1
-	}
-	return inner
+	return maxInt(a.mainHeight()-4, 1)
 }
 
 // playingKey 返回正在播放歌曲的键。

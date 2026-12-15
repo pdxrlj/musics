@@ -16,6 +16,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/store"
@@ -24,9 +25,8 @@ import (
 const (
 	coverMaxBytes   = 12 << 20 // 封面图最大 12MB，超过就放弃
 	coverTimeout    = 12 * time.Second
-	coverCacheSize  = 64  // 渲染结果缓存条数，超出就整体丢弃
-	coverImageLimit = 24  // 同时保留在内存里的封面图数量
-	coverSharpen    = 0.8 // 缩略图反锐化强度，0 关掉
+	coverCacheSize  = 64 // 渲染结果缓存条数，超出就整体丢弃
+	coverImageLimit = 24 // 同时保留在内存里的封面图数量
 )
 
 // SetCoverArt 控制是否上网取真实专辑封面，关掉后只用按来源生成的字符封面。
@@ -66,20 +66,62 @@ func (a *App) loadCoverCmd(song catalog.Song) tea.Cmd {
 	}
 }
 
-// coverBox 返回封面框内容：有真封面图时用半块字符画，否则用按来源生成的图样。
-func (a *App) coverBox(song catalog.Song, w, h int) []string {
-	img := a.coverImages[song.Key()]
-	if a.coverOff || img == nil || w < 9 || h < 5 {
-		return cover(song.SourceID, w, h)
+// loadURLCoverCmd 异步下载任意封面 URL（榜单封面、歌单封面）并按 key 缓存。
+// 与 loadCoverCmd 共用 coverImages / coverTried，同一个 key 只请求一次。
+func (a *App) loadURLCoverCmd(url, key string) tea.Cmd {
+	if a.coverOff || a.imgProto == imgOff {
+		return nil
 	}
+	url = strings.TrimSpace(url)
+	if url == "" || key == "" || a.coverImages[key] != nil || a.coverTried[key] {
+		return nil
+	}
+	a.coverTried[key] = true
+	dir := a.coverDir
+	return func() tea.Msg {
+		img, err := fetchCover(url, dir)
+		if err != nil {
+			return coverMsg{key: key}
+		}
+		return coverMsg{key: key, img: img}
+	}
+}
 
-	cacheKey := song.Key() + "|" + strconv.Itoa(w) + "x" + strconv.Itoa(h)
+// hasCover 判断某个 key 是否已经有可用的真实封面图。
+func (a *App) hasCover(key string) bool {
+	if a.coverOff || a.imgProto == imgOff {
+		return false
+	}
+	return a.coverImages[key] != nil
+}
+
+// thumb 返回 w×h 的小尺寸缩略图：有真实封面时用象限块渲染，否则退回字符封面。
+func (a *App) thumb(key, sourceID string, w, h int) []string {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if !a.hasCover(key) {
+		if w < 9 || h < 3 {
+			return miniCover(sourceID, w, h)
+		}
+		return cover(sourceID, w, h)
+	}
+	cacheKey := "thumb:" + key + "|" + strconv.Itoa(w) + "x" + strconv.Itoa(h)
 	if lines, ok := a.coverLines[cacheKey]; ok {
 		return lines
 	}
-	lines := renderCoverBox(img, w, h)
-	if len(lines) == 0 {
-		return cover(song.SourceID, w, h)
+	lines := renderQuadrant(a.coverImages[key], w, h)
+	if len(lines) != h {
+		if w < 9 || h < 3 {
+			return miniCover(sourceID, w, h)
+		}
+		return cover(sourceID, w, h)
+	}
+	for i := range lines {
+		lines[i] = padStyled(lines[i], w)
 	}
 	if len(a.coverLines) >= coverCacheSize {
 		a.coverLines = make(map[string][]string, coverCacheSize)
@@ -88,102 +130,41 @@ func (a *App) coverBox(song catalog.Song, w, h int) []string {
 	return lines
 }
 
-// renderCoverBox 把图片装进与字符封面一致的圆角框。
-func renderCoverBox(img image.Image, w, h int) []string {
-	innerW, innerH := w-2, h-2
-	rows := renderCoverImage(img, innerW, innerH)
-	if len(rows) == 0 {
+// miniCover 为很小尺寸（如侧栏 6×3、歌单卡片 9×3）画一个按来源配色的迷你封面块。
+func miniCover(sourceID string, w, h int) []string {
+	if w < 1 || h < 1 {
 		return nil
 	}
-
-	lines := make([]string, 0, h)
-	lines = append(lines, "╭"+strings.Repeat("─", innerW)+"╮")
-	for _, row := range rows {
-		lines = append(lines, "│"+row+"│")
+	p := paletteFor(sourceID)
+	edge := lipgloss.NewStyle().Foreground(p.fg)
+	fill := lipgloss.NewStyle().Foreground(p.fg).Background(p.bg)
+	out := make([]string, 0, h)
+	if h == 1 {
+		return []string{fill.Render(spaces(w))}
 	}
-	lines = append(lines, "╰"+strings.Repeat("─", innerW)+"╯")
-	return lines
-}
-
-// renderCoverImage 按字符格重采样图片：一个字符格 = 上下两个像素（「▀」的前景/背景色），
-// 采样后做一次轻度锐化。
-func renderCoverImage(img image.Image, cols, rows int) []string {
-	if img == nil || cols < 1 || rows < 1 {
-		return nil
-	}
-	if b := img.Bounds(); b.Dx() <= 0 || b.Dy() <= 0 {
-		return nil
-	}
-
-	grid := sampleGrid(img, cols, rows*2)
-	out := make([]string, 0, rows)
-	for row := 0; row < rows; row++ {
-		var sb strings.Builder
-		sb.Grow(cols * 24)
-		for col := 0; col < cols; col++ {
-			top := grid[(row*2)*cols+col]
-			bottom := grid[(row*2+1)*cols+col]
-			fmt.Fprintf(&sb, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm▀",
-				roundByte(top[0]), roundByte(top[1]), roundByte(top[2]),
-				roundByte(bottom[0]), roundByte(bottom[1]), roundByte(bottom[2]))
+	for i := 0; i < h; i++ {
+		switch i {
+		case 0:
+			if w < 2 {
+				out = append(out, edge.Render("─"))
+			} else {
+				out = append(out, edge.Render("╭"+strings.Repeat("─", w-2)+"╮"))
+			}
+		case h - 1:
+			if w < 2 {
+				out = append(out, edge.Render("─"))
+			} else {
+				out = append(out, edge.Render("╰"+strings.Repeat("─", w-2)+"╯"))
+			}
+		default:
+			if w < 2 {
+				out = append(out, fill.Render(" "))
+			} else {
+				out = append(out, edge.Render("│")+fill.Render(spaces(w-2))+edge.Render("│"))
+			}
 		}
-		sb.WriteString("\x1b[0m")
-		out = append(out, sb.String())
 	}
 	return out
-}
-
-// sampleGrid 把图片采样成 cols×rows 的浮点像素（行主序）并锐化。
-func sampleGrid(img image.Image, cols, rows int) [][3]float64 {
-	grid := make([][3]float64, cols*rows)
-	if img == nil || cols < 1 || rows < 1 {
-		return grid
-	}
-	bounds := img.Bounds()
-	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
-		return grid
-	}
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			c := averageColor(img, bounds, x, cols, y, rows)
-			grid[y*cols+x] = [3]float64{float64(c[0]), float64(c[1]), float64(c[2])}
-		}
-	}
-	sharpenGrid(grid, cols, rows, coverSharpen)
-	return grid
-}
-
-// sharpenGrid 做一遍 3x3 反锐化掩模，弥补缩小过程中被抹掉的细节。
-func sharpenGrid(px [][3]float64, cols, rows int, amount float64) {
-	if amount <= 0 || cols < 3 || rows < 3 {
-		return
-	}
-	blurred := make([][3]float64, len(px))
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			var sum [3]float64
-			n := 0.0
-			for dy := -1; dy <= 1; dy++ {
-				for dx := -1; dx <= 1; dx++ {
-					nx, ny := x+dx, y+dy
-					if nx < 0 || ny < 0 || nx >= cols || ny >= rows {
-						continue
-					}
-					c := px[ny*cols+nx]
-					sum[0] += c[0]
-					sum[1] += c[1]
-					sum[2] += c[2]
-					n++
-				}
-			}
-			blurred[y*cols+x] = [3]float64{sum[0] / n, sum[1] / n, sum[2] / n}
-		}
-	}
-	for i := range px {
-		for k := 0; k < 3; k++ {
-			px[i][k] = clampFloat(px[i][k]+amount*(px[i][k]-blurred[i][k]), 0, 255)
-		}
-	}
 }
 
 // roundByte 把 0~255 的浮点颜色转成字节。
@@ -195,36 +176,6 @@ func roundByte(v float64) uint8 {
 		return 255
 	}
 	return uint8(v + 0.5)
-}
-
-// averageColor 取源图矩形区域的平均色，缩小时比直接取样干净。
-func averageColor(img image.Image, bounds image.Rectangle, cx, cw, cy, ch int) [3]uint8 {
-	srcW, srcH := bounds.Dx(), bounds.Dy()
-	x0 := bounds.Min.X + cx*srcW/cw
-	x1 := bounds.Min.X + (cx+1)*srcW/cw
-	if x1 <= x0 {
-		x1 = x0 + 1
-	}
-	y0 := bounds.Min.Y + cy*srcH/ch
-	y1 := bounds.Min.Y + (cy+1)*srcH/ch
-	if y1 <= y0 {
-		y1 = y0 + 1
-	}
-
-	var r, g, b, n uint64
-	for y := y0; y < y1; y++ {
-		for x := x0; x < x1; x++ {
-			pr, pg, pb, _ := img.At(x, y).RGBA()
-			r += uint64(pr)
-			g += uint64(pg)
-			b += uint64(pb)
-			n++
-		}
-	}
-	if n == 0 {
-		return [3]uint8{}
-	}
-	return [3]uint8{uint8(r / n >> 8), uint8(g / n >> 8), uint8(b / n >> 8)}
 }
 
 // coverCacheDir 把封面缓存放在数据库同级目录下，清缓存时一起管。

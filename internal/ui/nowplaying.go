@@ -155,7 +155,7 @@ func nowHueSeed(song catalog.Song) float64 {
 	return float64(h % 360)
 }
 
-// viewNowPlaying 渲染播放页：粒子视觉盘 + 居中信息 + 可拖动进度条 + 跟随歌词。
+// viewNowPlaying 渲染播放页：粒子视觉盘 / 高清封面 + 居中信息 + 可拖动进度条 + 跟随歌词。
 func (a *App) viewNowPlaying(w, h int) string {
 	st := a.status
 	song := a.now.song
@@ -163,6 +163,7 @@ func (a *App) viewNowPlaying(w, h int) string {
 		song = *st.Song
 	}
 	playing := st.State == media.StatePlaying
+	ox, oy := a.mainOrigin()
 
 	lines := make([]string, 0, h)
 	lines = append(lines, a.nowHeader(song, w))
@@ -170,6 +171,30 @@ func (a *App) viewNowPlaying(w, h int) string {
 	// 窄屏或矮屏不放视觉区，行数留给进度与歌词。
 	if w < 70 || h < 20 {
 		lines = append(lines, a.nowCompactInfo(song, st, w)...)
+	} else if a.hasCover(song.Key()) && nowStageH(h) > 0 {
+		// 有高清封面：左侧封面块 + 右侧信息卡，整体居中。
+		stageH := nowStageH(h)
+		artW := artWidthFor(stageH)
+		if artW > w-20 {
+			artW = maxInt(w-20, 9)
+		}
+		infoW := minInt(maxInt(w-artW-6, 16), 48)
+		art := a.artBlock(song.Key(), song.SourceID, artW, stageH)
+		info := a.nowInfo(song, st, infoW, stageH)
+		lead := maxInt((w-artW-2-infoW)/2, 0)
+		startRow := len(lines)
+		for _, row := range joinCover(info, art, 2) {
+			lines = append(lines, padStyled(spaces(lead)+row, w))
+		}
+		for len(lines) < startRow+stageH {
+			lines = append(lines, spaces(w))
+		}
+		// 信息卡第 5 行是进度条，登记命中区让鼠标可以拖动跳转。
+		if stageH >= 6 {
+			x0 := ox + lead + artW + 2
+			a.nowBar = barHit{row: oy + startRow + 4, x0: x0, x1: x0 + infoW - 1}
+		}
+		lines = append(lines, spaces(w))
 	} else {
 		stageH := nowStageH(h)
 		if stageH > 0 {
@@ -181,14 +206,13 @@ func (a *App) viewNowPlaying(w, h int) string {
 		}
 		inner := maxInt(w-8, 24)
 		lines = append(lines,
-			nowCentered(styleAccent.Render(truncate(song.Title(), inner)), w),
+			nowCentered(styleTitlePill.Render("♪ "+truncate(song.Title(), inner-6)), w),
 			nowCentered(styleMuted.Render(truncate(song.Singer()+" · 「"+nowAlbum(song)+"」", inner)), w),
 			spaces(w),
 		)
 		barW := minInt(maxInt(w-8, 20), 72)
-		lines = append(lines, nowCentered(nowBar(barW, playRatio(st)), w))
-		// 页面内容第 n 行落在屏幕第 n+bodyRowOffset 行（顶栏 1 + 面板边框 1）。
-		a.nowBar = barHit{row: len(lines) - 1 + bodyRowOffset, x0: (w - barW) / 2, x1: (w + barW) / 2}
+		lines = append(lines, nowCentered(nowBar(barW, playRatio(st), playing), w))
+		a.nowBar = barHit{row: oy + len(lines) - 1, x0: ox + (w-barW)/2, x1: ox + (w+barW)/2}
 		lines = append(lines, nowCentered(a.nowClockLine(barW, st), w))
 		lines = append(lines,
 			padStyled(a.nowStateLine(w, st), w),
@@ -286,7 +310,7 @@ func (a *App) nowInfo(song catalog.Song, st media.Status, width, rows int) []str
 		styleMuted.Render(truncate(song.Singer()+" · 「"+nowAlbum(song)+"」", width)),
 		styleFaint.Render(truncate(meta, width)),
 		"",
-		nowBar(maxInt(width, 6), playRatio(st)),
+		nowBar(maxInt(width, 6), playRatio(st), st.State == media.StatePlaying),
 		a.nowClockLine(width, st),
 	}
 	if rows >= 7 {
@@ -348,7 +372,7 @@ func (a *App) nowCompactInfo(song catalog.Song, st media.Status, w int) []string
 	lines := []string{
 		padStyled(" "+styleAccent.Render(truncate(song.Title(), inner)), w),
 		padStyled(" "+styleMuted.Render(truncate(song.Singer()+" · 「"+nowAlbum(song)+"」", inner)), w),
-		padStyled(" "+nowBar(inner, playRatio(st)), w),
+		padStyled(" "+nowBar(inner, playRatio(st), st.State == media.StatePlaying), w),
 		padStyled(" "+a.nowClockLine(inner, st), w),
 		padStyled(" "+a.nowStateLine(inner, st), w),
 	}
@@ -395,19 +419,14 @@ func (a *App) nowProgress(w int, st media.Status) string {
 	barW := w - textWidth(left) - textWidth(right) - 2
 	if barW < 6 {
 		// 宽度不够时只保留进度条。
-		return nowBar(maxInt(w, 4), ratio)
+		return nowBar(maxInt(w, 4), ratio, st.State == media.StatePlaying)
 	}
-	return padStyled(styleMuted.Render(left)+" "+nowBar(barW, ratio)+" "+styleMuted.Render(right), w)
+	return padStyled(styleMuted.Render(left)+" "+nowBar(barW, ratio, st.State == media.StatePlaying)+" "+styleMuted.Render(right), w)
 }
 
-// nowBar 画一条 width 列宽的进度条，头部用圆点表示当前位置。
-func nowBar(width int, ratio float64) string {
-	filled := clampInt(int(ratio*float64(width)), 0, width)
-	bar := styleBarOn.Render(strings.Repeat("━", filled))
-	if filled < width {
-		bar += styleAccent.Render("◉") + styleBarOff.Render(strings.Repeat("─", width-filled-1))
-	}
-	return bar
+// nowBar 画一条 width 列宽的极光渐变进度条，头部用圆点表示当前位置。
+func nowBar(width int, ratio float64, playing bool) string {
+	return gradientBar(width, ratio, playing)
 }
 
 // nowStateLine 渲染播放状态；播放中在右端显示百分比与电平条。

@@ -1,0 +1,378 @@
+package ui
+
+import (
+	"image"
+	"image/color"
+	"strings"
+	"testing"
+
+	"github.com/guohuiyuan/music-lib/model"
+)
+
+// gradientImage 生成一张彩色渐变测试图（非纯色，便于验证象限块分割）。
+func gradientImage(w, h int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{
+				R: uint8(x * 255 / maxInt(w-1, 1)),
+				G: uint8(y * 255 / maxInt(h-1, 1)),
+				B: uint8((x + y) * 255 / maxInt(w+h, 1)),
+				A: 255,
+			})
+		}
+	}
+	return img
+}
+
+// TestParseImageMode 校验命令行 / 环境变量的协议取值解析。
+func TestParseImageMode(t *testing.T) {
+	cases := map[string]imageProtocol{
+		"kitty":    imgKitty,
+		"KITTY":    imgKitty,
+		"quadrant": imgQuadrant,
+		"blocks":   imgQuadrant,
+		"off":      imgOff,
+		"none":     imgOff,
+	}
+	for mode, want := range cases {
+		if got := parseImageMode(mode); got != want {
+			t.Fatalf("parseImageMode(%q)=%v，期望 %v", mode, got, want)
+		}
+	}
+	if parseImageMode("auto") == imgOff {
+		t.Fatal("auto 应走自动探测，不应直接关闭")
+	}
+	if (imgKitty).String() != "kitty" || (imgOff).String() != "off" || (imgQuadrant).String() != "quadrant" {
+		t.Fatal("协议名称不符合预期")
+	}
+}
+
+// TestRenderQuadrantSizeAndColor 校验象限块渲染的行列数、真彩序列与纯色退化。
+func TestRenderQuadrantSizeAndColor(t *testing.T) {
+	rows := renderQuadrant(gradientImage(64, 64), 10, 6)
+	if len(rows) != 6 {
+		t.Fatalf("应有 6 行，实际 %d", len(rows))
+	}
+	for i, row := range rows {
+		if w := styledWidth(row); w != 10 {
+			t.Fatalf("第 %d 行宽 %d，期望 10", i, w)
+		}
+		if !strings.Contains(row, "\x1b[") {
+			t.Fatalf("第 %d 行缺少真彩序列", i)
+		}
+	}
+	joined := strings.Join(rows, "\n")
+	if !strings.ContainsAny(joined, "▘▝▖▗▀▄▌▐▚▞▙▛▜▟") {
+		t.Fatal("渐变图应出现象限块字符")
+	}
+	if !strings.Contains(joined, "38;2;") || !strings.Contains(joined, "48;2;") {
+		t.Fatal("应同时输出前景与背景真彩色")
+	}
+
+	// 纯色图：整格同色，用空格 + 背景色表示。
+	solid := renderQuadrant(solidImage(32, 32, color.RGBA{R: 10, G: 20, B: 30, A: 255}), 6, 3)
+	solidText := strings.Join(solid, "\n")
+	if strings.ContainsAny(solidText, "▀▄▌▐") {
+		t.Fatal("纯色图不该出现半块/象限字符")
+	}
+	if !strings.Contains(solidText, "48;2;10;20;30") {
+		t.Fatalf("纯色图的背景色没有传递到终端序列: %q", solidText)
+	}
+	if renderQuadrant(nil, 4, 2) != nil {
+		t.Fatal("空图应返回 nil")
+	}
+}
+
+// TestThumbExactSize 校验缩略图无论有没有真实封面都严格等于请求尺寸。
+func TestThumbExactSize(t *testing.T) {
+	app := newTestApp(t)
+	for _, size := range [][2]int{{6, 3}, {7, 3}, {9, 3}, {12, 4}, {20, 8}} {
+		lines := app.thumb("missing", "kugou", size[0], size[1])
+		if len(lines) != size[1] {
+			t.Fatalf("%v 缩略图应有 %d 行，实际 %d", size, size[1], len(lines))
+		}
+		for i, line := range lines {
+			if w := styledWidth(line); w != size[0] {
+				t.Fatalf("%v 第 %d 行宽 %d，期望 %d", size, i, w, size[0])
+			}
+		}
+	}
+
+	app.coverImages["k"] = gradientImage(80, 80)
+	lines := app.thumb("k", "kugou", 9, 3)
+	if len(lines) != 3 {
+		t.Fatalf("有图缩略图应有 3 行，实际 %d", len(lines))
+	}
+	for i, line := range lines {
+		if w := styledWidth(line); w != 9 {
+			t.Fatalf("有图缩略图第 %d 行宽 %d，期望 9", i, w)
+		}
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "\x1b[") {
+		t.Fatal("有图缩略图应使用真彩渲染")
+	}
+	again := app.thumb("k", "kugou", 9, 3)
+	if strings.Join(again, "\n") != strings.Join(lines, "\n") {
+		t.Fatal("相同尺寸的缩略图应命中缓存")
+	}
+
+	// 关闭封面后一律退回字符 / 迷你封面。
+	app.coverOff = true
+	if got := app.thumb("k", "kugou", 9, 3); strings.Contains(strings.Join(got, ""), "\x1b[38;2") {
+		t.Fatal("关闭封面后不应再用真实封面图")
+	}
+}
+
+// TestArtBlockQuadrantFrame 校验象限块封面块的外框尺寸与无图兜底。
+func TestArtBlockQuadrantFrame(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgQuadrant
+	app.coverImages["k"] = gradientImage(120, 120)
+
+	art := app.artBlock("k", "kugou", 24, 8)
+	if len(art) != 8 {
+		t.Fatalf("封面块应有 8 行，实际 %d", len(art))
+	}
+	for i, line := range art {
+		if w := styledWidth(line); w != 24 {
+			t.Fatalf("第 %d 行宽 %d，期望 24", i, w)
+		}
+	}
+	if !strings.Contains(art[0], "╭") || !strings.Contains(art[0], "\x1b[") {
+		t.Fatalf("顶边应是带封面渐变色的圆角边框: %q", art[0])
+	}
+	if !strings.Contains(art[len(art)-1], "╯") {
+		t.Fatal("底边应是圆角边框")
+	}
+
+	fb := app.artBlock("none", "kugou", 24, 8)
+	if len(fb) != 8 {
+		t.Fatalf("无图兜底应有 8 行，实际 %d", len(fb))
+	}
+	if !strings.Contains(strings.Join(fb, ""), "KUGOU") {
+		t.Fatal("无图时应退回按来源生成的字符封面")
+	}
+}
+
+// TestApplyArtOverlayKitty 校验 Kitty 协议：首次发图、位置不变不重发、离屏按 id 删除。
+func TestApplyArtOverlayKitty(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgKitty
+	app.coverImages["k"] = gradientImage(120, 120)
+	frame := "line0\n" + "╭" + imgSentinel + "──╮" + "\nline2"
+
+	app.artReq = artRequest{key: "k", cols: 6, rows: 2}
+	out := app.applyArtOverlay(frame)
+	if strings.Contains(out, imgSentinel) {
+		t.Fatal("哨兵应被替换掉")
+	}
+	if !strings.Contains(out, "\x1b_Ga=T,f=100,i=1") || !strings.Contains(out, "C=1,q=2") {
+		t.Fatalf("应输出不移动光标、不回包的 Kitty 传输序列: %q", out)
+	}
+	if app.imgPlaced.key != "k" || app.imgPlaced.id != 1 {
+		t.Fatalf("应记录已放置图像: %+v", app.imgPlaced)
+	}
+
+	// 同一位置再次渲染：只抹掉哨兵，不重发图片。
+	app.artReq = artRequest{key: "k", cols: 6, rows: 2}
+	out2 := app.applyArtOverlay(frame)
+	if strings.Contains(out2, "a=T") {
+		t.Fatal("位置未变时不应重发图像")
+	}
+	if strings.Contains(out2, imgSentinel) {
+		t.Fatal("哨兵应被清掉")
+	}
+
+	// 换页后不再显示封面：帧首插入删除序列。
+	out3 := app.applyArtOverlay("plain frame")
+	if !strings.Contains(out3, "a=d,d=I,i=1") {
+		t.Fatalf("离屏时应删除已画的图像: %q", out3)
+	}
+	if app.imgPlaced.key != "" {
+		t.Fatal("删除后应清空放置记录")
+	}
+}
+
+// TestApplyArtOverlayQuadrantStripsSentinel 校验非 Kitty 模式下哨兵只被抹掉，不输出图形序列。
+func TestApplyArtOverlayQuadrantStripsSentinel(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgQuadrant
+	out := app.applyArtOverlay("a" + imgSentinel + "b")
+	if out != "ab" {
+		t.Fatalf("象限块模式应直接去掉哨兵，实际 %q", out)
+	}
+}
+
+// TestBuildRankRowsGroups 校验榜单按分组展开、分组顺序按首次出现、未分组归入「榜单」。
+func TestBuildRankRowsGroups(t *testing.T) {
+	lists := []model.TopList{
+		{ID: "1", Name: "热歌", Extra: map[string]string{"group": "主题榜"}},
+		{ID: "2", Name: "TOP500", Extra: map[string]string{"group": "特色榜"}},
+		{ID: "3", Name: "飙升", Extra: map[string]string{"group": "特色榜"}},
+		{ID: "4", Name: "新歌", Extra: map[string]string{"group": "主题榜"}},
+		{ID: "5", Name: "无分组"},
+	}
+	rows := buildRankRows(lists)
+	got := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.header != "" {
+			got = append(got, "["+r.header+"]")
+			continue
+		}
+		got = append(got, lists[r.idx].Name)
+	}
+	want := []string{"[主题榜]", "热歌", "新歌", "[特色榜]", "TOP500", "飙升", "[榜单]", "无分组"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("分组展开错误:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// TestWindowForRowKeepsSelectionVisible 校验按显示行滚动的窗口计算。
+func TestWindowForRowKeepsSelectionVisible(t *testing.T) {
+	off := 0
+	if s, e := windowForRow(0, &off, 20, 5); s != 0 || e != 5 {
+		t.Fatalf("首行窗口应为 0-5，实际 %d-%d", s, e)
+	}
+	if s, e := windowForRow(7, &off, 20, 5); off != 3 || s != 3 || e != 8 {
+		t.Fatalf("下移后窗口应为 3-8，实际 %d-%d off=%d", s, e, off)
+	}
+	if s, e := windowForRow(2, &off, 20, 5); off != 2 || s != 2 || e != 7 {
+		t.Fatalf("上移后窗口应为 2-7，实际 %d-%d off=%d", s, e, off)
+	}
+	off = 99
+	if s, e := windowForRow(19, &off, 20, 5); off != 15 || s != 15 || e != 20 {
+		t.Fatalf("末行窗口应为 15-20，实际 %d-%d off=%d", s, e, off)
+	}
+	if s, e := windowForRow(3, &off, 0, 5); s != 0 || e != 0 {
+		t.Fatalf("空列表窗口应为 0-0，实际 %d-%d", s, e)
+	}
+}
+
+// TestRankPageShowsGroupedChartsAndHeader 校验排行页的分组目录与右栏榜单信息头。
+func TestRankPageShowsGroupedChartsAndHeader(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	app.tab = TabRank
+	app.rank.focus = 1
+	app.rank.lists = []model.TopList{
+		{ID: hotListID, Name: "热门单曲", Source: "kugou", Extra: map[string]string{"group": "热门"}},
+		{ID: "8888", Name: "酷狗TOP500", Source: "kugou", TrackCount: 500, UpdateFrequency: "每天更新",
+			Description: "全站播放量最高的 500 首歌曲，每天更新。", Extra: map[string]string{"group": "特色榜"}},
+	}
+	app.rank.listSel = 1
+	app.rank.listName = "酷狗TOP500"
+	app.rank.songs.Set(songs)
+
+	out := app.View()
+	for _, want := range []string{"热门", "特色榜", "酷狗TOP500", "500 首", "每天更新", "全站播放量最高"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("排行页缺少 %q", want)
+		}
+	}
+	if len(app.rankGeom.listRowIdx) == 0 {
+		t.Fatal("应登记榜单目录的鼠标命中行")
+	}
+	if app.rankGeom.listRowIdx[0] != -1 {
+		t.Fatalf("第一行应是分组标题（-1），实际 %d", app.rankGeom.listRowIdx[0])
+	}
+	// 点分组标题不切换榜单，点条目切换。
+	app.handleMouse(clickAt(app.rankGeom.listX0+2, app.rankGeom.listY0))
+	if app.rank.listSel != 1 {
+		t.Fatalf("点分组标题不应改变选中榜单，实际 %d", app.rank.listSel)
+	}
+	app.handleMouse(clickAt(app.rankGeom.listX0+2, app.rankGeom.listY0+1))
+	if app.rank.listSel != 0 {
+		t.Fatalf("点第 1 个榜单应选中它，实际 %d", app.rank.listSel)
+	}
+}
+
+// TestPlaylistCardRendersThumb 校验推荐页歌单卡片的尺寸与缩略图。
+func TestPlaylistCardRendersThumb(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgQuadrant
+	pl := model.Playlist{ID: "1", Name: "热歌榜", TrackCount: 50, Creator: "汽水音乐", Description: "抖音热门 BGM", Source: "soda"}
+	app.coverImages[playlistCoverKey(pl)] = gradientImage(80, 80)
+
+	card := app.renderPlaylistCard(pl, 30, true, true)
+	if len(card) != discoverCardH {
+		t.Fatalf("歌单卡片应有 %d 行，实际 %d", discoverCardH, len(card))
+	}
+	for i, line := range card {
+		if w := styledWidth(line); w != 30 {
+			t.Fatalf("第 %d 行宽 %d，期望 30", i, w)
+		}
+	}
+	joined := strings.Join(card, "\n")
+	if !strings.Contains(joined, "▌") {
+		t.Fatal("选中的歌单卡片应带强调竖条")
+	}
+	if !strings.Contains(joined, "\x1b[") {
+		t.Fatal("有封面图时卡片应包含缩略图真彩序列")
+	}
+	if !strings.Contains(joined, "热歌榜") || !strings.Contains(joined, "50 首") {
+		t.Fatalf("卡片应展示歌单名与曲目数: %q", joined)
+	}
+}
+
+// TestWrapTextAvoidsLeadingPunctuation 校验折行不会把标点放到行首。
+func TestWrapTextAvoidsLeadingPunctuation(t *testing.T) {
+	lines := wrapText("每天更新，汇聚全站播放量最高的歌曲。", 8, 4)
+	if len(lines) < 2 {
+		t.Fatalf("应折成多行，实际 %v", lines)
+	}
+	for i, line := range lines {
+		if line == "" {
+			t.Fatalf("第 %d 行为空", i)
+		}
+		r := []rune(line)[0]
+		if noLineStart(r) {
+			t.Fatalf("第 %d 行以标点开头: %q", i, line)
+		}
+		if w := styledWidth(line); w > 8 {
+			t.Fatalf("第 %d 行宽 %d 超过 8: %q", i, w, line)
+		}
+	}
+	// 超出行数时末行带省略号。
+	clipped := wrapText("一二三四五六七八九十一二三四五六七八九十", 6, 2)
+	if len(clipped) != 2 || !strings.HasSuffix(clipped[1], "…") {
+		t.Fatalf("超出行数应截断并加省略号: %v", clipped)
+	}
+}
+
+// TestRankChartHeaderShape 校验榜单信息头严格等于请求行列数，且包含封面、胶囊、简介与贴底的 TOP3。
+func TestRankChartHeaderShape(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	app.rank.songs.Set(songs)
+	entry := model.TopList{
+		ID: "8888", Name: "酷狗TOP500", Source: "kugou", TrackCount: 500,
+		UpdateFrequency: "每天更新", PlayCount: 123456789,
+		Description: "全站播放量最高的 500 首歌曲，每天更新。",
+		Extra:       map[string]string{"group": "特色榜"},
+	}
+	src, _ := app.cat.Source("kugou")
+	header := app.rankChartHeader(entry, src, 70, 14)
+	if len(header) != 14 {
+		t.Fatalf("信息头应有 14 行，实际 %d", len(header))
+	}
+	for i, line := range header {
+		if w := styledWidth(line); w != 70 {
+			t.Fatalf("第 %d 行宽 %d，期望 70", i, w)
+		}
+	}
+	text := strings.Join(header, "\n")
+	for _, want := range []string{"酷狗TOP500", "每天更新", "500 首", "1.2 亿", "全站播放量最高", "TOP 3", "晴天"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("信息头缺少 %q", want)
+		}
+	}
+	// TOP3 贴底：最后一行应是第三名。
+	if !strings.Contains(header[len(header)-1], "夜曲") {
+		t.Fatalf("最后一行应为第三名预览，实际 %q", header[len(header)-1])
+	}
+	// 高度不足时不显示信息头。
+	if got := app.rankChartHeader(entry, src, 70, 5); got != nil {
+		t.Fatalf("行数不足应返回 nil，实际 %d 行", len(got))
+	}
+}

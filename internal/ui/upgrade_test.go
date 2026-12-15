@@ -137,7 +137,8 @@ func TestRowLayoutNeverExceedsWidth(t *testing.T) {
 	app := newTestApp(t)
 	song := sampleSongs()[1]
 
-	for width := 16; width <= 140; width++ {
+	// 行结构的最小宽度是 前导 10 + 间隔 2 + 时长 5 = 17。
+	for width := 17; width <= 140; width++ {
 		layout := newRowLayout(width)
 		if layout.width != width {
 			t.Fatalf("宽度 %d 时 layout.width=%d", width, layout.width)
@@ -257,10 +258,10 @@ func TestSortChipVisible(t *testing.T) {
 	}
 }
 
-// TestHeaderSpansHitTabs 校验顶栏标签的鼠标命中区间与渲染位置一致。
+// TestHeaderSpansHitTabs 校验导航项（侧边栏或窄屏标签）的鼠标命中区间与渲染位置一致。
 func TestHeaderSpansHitTabs(t *testing.T) {
 	app := newTestApp(t)
-	_, spans := app.headerLayout()
+	spans := app.navSpans()
 	if len(spans) != len(tabTitles) {
 		t.Fatalf("标签命中区应为 %d 个，实际 %d", len(tabTitles), len(spans))
 	}
@@ -271,17 +272,18 @@ func TestHeaderSpansHitTabs(t *testing.T) {
 		if span.x1 < span.x0 {
 			t.Fatalf("标签 %d 区间非法: %d-%d", i, span.x0, span.x1)
 		}
-		if i > 0 && span.x0 <= spans[i-1].x1 {
+		if i > 0 && span.y0 == spans[i-1].y0 && span.x0 <= spans[i-1].x1 {
 			t.Fatalf("标签 %d 区间与上一个重叠: %d <= %d", i, span.x0, spans[i-1].x1)
 		}
 	}
 
-	// 点第 4 个标签（收藏）应切页。
-	target := spans[3]
-	mid := (target.x0 + target.x1) / 2
-	app.handleMouse(clickAt(mid, 0))
+	// 点第 5 个导航项（收藏）应切页。
+	target := spans[4]
+	midX := (target.x0 + target.x1) / 2
+	midY := (target.y0 + target.y1) / 2
+	app.handleMouse(clickAt(midX, midY))
 	if app.tab != TabFavorites {
-		t.Fatalf("点击标签后应切到收藏页，实际 %v", app.tab)
+		t.Fatalf("点击导航项后应切到收藏页，实际 %v", app.tab)
 	}
 }
 
@@ -291,13 +293,15 @@ func TestMouseClickSelectsRowAndOpensDetail(t *testing.T) {
 	songs := loadSample(app)
 	app.tab = TabSearch
 
+	ox, _ := app.mainOrigin()
+	x := ox + 6
 	y := app.listTop() + 2
 	app.mouse = mouseState{}
-	app.handleMouse(clickAt(6, y))
+	app.handleMouse(clickAt(x, y))
 	if app.search.list.cursor != 2 || app.detail.open {
 		t.Fatalf("单击应选中且不打开详情: cursor=%d open=%v", app.search.list.cursor, app.detail.open)
 	}
-	app.handleMouse(clickAt(6, y))
+	app.handleMouse(clickAt(x, y))
 	if !app.detail.open {
 		t.Fatal("同一行双击应进入详情页")
 	}
@@ -440,11 +444,12 @@ func TestErrorOverlayShowsReason(t *testing.T) {
 	}
 }
 
-// TestSearchSourceCardShowsArt 校验搜索页的来源卡片带有 ASCII 封面与来源名。
+// TestSearchSourceCardShowsArt 校验搜索页空列表时的来源预览卡片带有 ASCII 封面与来源名。
 func TestSearchSourceCardShowsArt(t *testing.T) {
 	app := newTestApp(t)
 	loadSample(app)
 	app.tab = TabSearch
+	app.search.list.Clear() // 预览条此时展示当前搜索来源
 
 	out := app.View()
 	if !strings.Contains(out, "全部来源") || !strings.Contains(out, "ALL") || !strings.Contains(out, "╭") {
@@ -469,9 +474,9 @@ func TestEscapeGoesBackStepByStep(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	app.handleKey(runeKey('3'))
+	app.handleKey(runeKey('4'))
 	if app.tab != TabHistory {
-		t.Fatalf("按 3 应切到历史页，实际 %v", app.tab)
+		t.Fatalf("按 4 应切到历史页，实际 %v", app.tab)
 	}
 
 	// 第一次 esc：回到上一个标签页。
@@ -531,10 +536,11 @@ func TestEscapeAfterMouseTabSwitch(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	_, spans := app.headerLayout()
-	app.handleMouse(clickAt((spans[1].x0+spans[1].x1)/2, 0))
+	spans := app.navSpans()
+	target := spans[2]
+	app.handleMouse(clickAt((target.x0+target.x1)/2, (target.y0+target.y1)/2))
 	if app.tab != TabRank {
-		t.Fatalf("点击标签应切到排行页，实际 %v", app.tab)
+		t.Fatalf("点击导航项应切到排行页，实际 %v", app.tab)
 	}
 
 	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
@@ -683,15 +689,27 @@ func TestRankPaneShowsSourceSwitcher(t *testing.T) {
 	}
 }
 
-// TestClickRankSourceCardOpensPicker 校验点击左栏来源卡片能打开浮层。
+// TestClickRankSourceCardOpensPicker 校验点击排行页来源胶囊能切换来源。
 func TestClickRankSourceCardOpensPicker(t *testing.T) {
 	app := newTestApp(t)
 	loadSample(app)
 	app.tab = TabRank
+	app.rank.srcIdx = 0
+	if len(app.rankSources) < 2 {
+		t.Skip("需要至少两个支持榜单的音乐源")
+	}
 
-	app.handleMouse(clickAt(3, app.rankSourceTop()))
-	if !app.picker.open {
-		t.Fatal("点击来源卡片应打开选择浮层")
+	_ = app.View() // 渲染一次，登记页头来源胶囊的命中区
+	if len(app.rankGeom.chips) < 2 {
+		t.Fatalf("页头应登记至少 2 个来源胶囊，实际 %d", len(app.rankGeom.chips))
+	}
+	chip := app.rankGeom.chips[1]
+	_, cmd := app.handleMouse(clickAt((chip.x0+chip.x1)/2, chip.y))
+	if cmd == nil {
+		t.Fatal("点击来源胶囊应触发榜单重新加载")
+	}
+	if app.rank.srcIdx != 1 {
+		t.Fatalf("点击第 2 个来源胶囊后应切到该来源，实际 %d", app.rank.srcIdx)
 	}
 }
 
@@ -701,7 +719,12 @@ func TestClickSearchSourceCardOpensPicker(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	app.handleMouse(clickAt(5, 4))
+	_ = app.View() // 渲染一次，登记导航与主内容区几何
+	x0, x1, y0, y1, ok := app.searchHeroRect()
+	if !ok {
+		t.Fatal("当前尺寸下搜索页应显示预览条")
+	}
+	app.handleMouse(clickAt((x0+x1)/2, (y0+y1)/2))
 	if !app.picker.open {
 		t.Fatal("点击搜索页来源封面应打开选择浮层")
 	}

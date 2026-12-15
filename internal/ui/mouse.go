@@ -29,23 +29,7 @@ type dragState struct {
 
 const doubleClickWindow = 400 * time.Millisecond
 
-// rankLeftWidth 返回排行页左栏宽度，渲染与鼠标命中共用。
-func (a *App) rankLeftWidth() int {
-	w := a.width - 2
-	leftW := clampInt(w/4, 18, 26)
-	if w-leftW-1 < 24 {
-		leftW = 14
-	}
-	return leftW
-}
-
-// rankListTop 返回排行页榜单目录第一行的屏幕 Y 坐标。
-func (a *App) rankListTop() int { return 2 + rankHeaderRows }
-
-// rankSourceTop 返回排行页左栏来源卡片（可点击换源）的第一行。
-func (a *App) rankSourceTop() int { return 2 }
-
-// handleMouse 处理鼠标事件：标签、列表行、播放条、拖动跳转、滚轮。
+// handleMouse 处理鼠标事件：导航、列表行、播放条、拖动跳转、滚轮。
 func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// 鼠标操作也算一次新的交互，打断 esc 的退出确认。
 	a.escAt = time.Time{}
@@ -83,32 +67,40 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// 来源浮层在最上层：点选项直接确认，点别处关闭。
 	if a.picker.open {
-		if idx := msg.Y - a.picker.geom.top; a.picker.geom.count > 0 && idx >= 0 && idx < a.picker.geom.count {
+		idx := a.picker.geom.start + (msg.Y - a.picker.geom.top)
+		if a.picker.geom.count > 0 && idx >= 0 && idx < a.picker.geom.start+a.picker.geom.count {
 			return a, a.applySourcePick(idx)
 		}
 		a.picker.open = false
 		return a, nil
 	}
 
-	// 顶栏标签
-	if msg.Y == 0 {
-		_, spans := a.headerLayout()
-		for _, span := range spans {
-			if msg.X >= span.x0 && msg.X <= span.x1 {
-				if a.tab == span.tab {
-					return a, nil
-				}
-				a.detail.open = false
-				a.now.open = false
-				a.showError = false
-				return a, a.switchTab(span.tab)
-			}
+	bodyH := a.bodyHeight()
+	// 导航（侧边栏或窄屏顶部标签）
+	for _, span := range a.navSpans() {
+		if !span.hit(msg.X, msg.Y) {
+			continue
 		}
-		return a, nil
+		if a.tab == span.tab {
+			return a, nil
+		}
+		a.detail.open = false
+		a.now.open = false
+		a.showError = false
+		return a, a.switchTab(span.tab)
+	}
+	if sw := a.sidebarWidth(); sw > 0 && msg.X < sw-1 {
+		// 侧边栏底部的「正在播放」卡片：点击打开全屏播放页。
+		if msg.Y >= sidebarNavTop+len(tabTitles) && msg.Y >= bodyH-6 {
+			return a, a.openNowPlaying()
+		}
+		if msg.Y < sidebarNavTop+len(tabTitles) {
+			// 点在侧边栏空白处，不往下穿透。
+			return a, nil
+		}
 	}
 
-	// 播放条：信息行切换播放/暂停，进度条行按下即跳转并开始拖动。
-	bodyH := a.bodyHeight()
+	// 播放条：进度条行按下即跳转并开始拖动，控制条行点击切换播放/暂停。
 	switch {
 	case a.nowBar.hit(msg.X, msg.Y) || a.bottomBar.hit(msg.X, msg.Y):
 		bar := a.nowBar
@@ -118,7 +110,7 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		a.drag = &dragState{bar: bar}
 		a.seekToBar(bar, msg.X)
 		return a, nil
-	case msg.Y == bodyH+2:
+	case msg.Y == bodyH+1:
 		a.player.Toggle()
 		return a, nil
 	}
@@ -141,27 +133,47 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
-	// 排行页左栏：点来源卡片换源，点榜单切换
-	if a.tab == TabRank && msg.X < a.rankLeftWidth() {
-		switch {
-		case msg.Y >= a.rankListTop():
-			a.clickRankList(msg.Y)
-		case msg.Y >= a.rankSourceTop():
-			a.openSourcePicker()
-		}
-		return a, nil
+	// 推荐页：三栏各自响应点击，左栏顶部封面与「s 换源」打开来源选择。
+	if a.tab == TabDiscover {
+		return a.handleDiscoverMouse(msg)
 	}
 
-	// 搜索页来源卡片：点封面直接打开来源选择
-	if a.tab == TabSearch && msg.Y >= 3 && msg.Y < 3+searchCoverH && msg.X <= searchCoverW+1 {
-		a.openSourcePicker()
-		return a, nil
+	// 排行页：页头来源胶囊换源，左栏榜单目录选榜，右栏列表选歌。
+	if a.tab == TabRank {
+		for _, chip := range a.rankGeom.chips {
+			if msg.Y == chip.y && msg.X >= chip.x0 && msg.X <= chip.x1 {
+				return a, a.applySourcePick(chip.idx)
+			}
+		}
+		g := a.rankGeom
+		if g.listN > 0 && msg.X >= g.listX0 && msg.X <= g.listX1 &&
+			msg.Y >= g.listY0 && msg.Y < g.listY0+g.listN {
+			row := msg.Y - g.listY0
+			if row >= 0 && row < len(g.listRowIdx) {
+				if idx := g.listRowIdx[row]; idx >= 0 {
+					a.clickRankEntry(idx)
+				}
+			}
+			return a, nil
+		}
+	}
+
+	// 搜索页来源封面：点预览区封面直接打开来源选择。
+	if a.tab == TabSearch {
+		if x0, x1, y0, y1, ok := a.searchHeroRect(); ok &&
+			msg.X >= x0 && msg.X <= x1 && msg.Y >= y0 && msg.Y <= y1 {
+			a.openSourcePicker()
+			return a, nil
+		}
 	}
 
 	// 歌曲列表
 	row := msg.Y - a.listTop()
 	if row < 0 || row >= a.listRows() {
 		return a, nil
+	}
+	if a.tab == TabRank {
+		a.rank.focus = 1
 	}
 	return a, a.clickSongRow(row)
 }
@@ -199,11 +211,8 @@ func (a *App) clickSongRow(row int) tea.Cmd {
 	return nil
 }
 
-// clickRankList 点击排行页左栏的某个榜单。
-func (a *App) clickRankList(y int) {
-	visible := a.bodyHeight() - 2 - rankHeaderRows
-	start, _ := a.rank.rankWindow(visible)
-	index := start + (y - a.rankListTop())
+// clickRankEntry 点击排行页左栏的某个榜单条目。
+func (a *App) clickRankEntry(index int) {
 	if index < 0 || index >= len(a.rank.lists) {
 		return
 	}

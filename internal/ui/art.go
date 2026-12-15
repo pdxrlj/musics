@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -47,6 +48,11 @@ var sourceArts = map[string]sourceArt{
 		Gem:   "▷",
 		Motif: []string{"▷ ▷ ▷ ▷ ▷", "▃▅▇█▇▅▃▁▃", "▷ ◁ ▷ ◁ ▷"},
 	},
+	"soda": {
+		Name:  "SODA",
+		Gem:   "✦",
+		Motif: []string{"✦ ♪ ✦ ♪ ✦", "▁▃▅▇█▇▅▃▁", "♪ ✦ ♪ ✦ ♪"},
+	},
 	"bilibili": {
 		Name:  "BILI",
 		Gem:   "▶",
@@ -85,24 +91,8 @@ func artFor(sourceID string) sourceArt {
 	return defaultArt
 }
 
-// gemFor 返回某来源的单行强调符。
-func gemFor(sourceID string) string { return artFor(sourceID).Gem }
-
-// centerText 按显示宽度居中，返回宽度恰好为 w 的字符串。
-func centerText(s string, w int) string {
-	if w <= 0 {
-		return ""
-	}
-	s = truncate(s, w)
-	gap := w - textWidth(s)
-	if gap <= 0 {
-		return s
-	}
-	left := gap / 2
-	return spaces(left) + s + spaces(gap-left)
-}
-
 // cover 生成 w×h 的 ASCII 封面（含圆角边框），每行显示宽度恰好等于 w。
+// 边框、名称与花纹都按来源配色着色，让每个平台在列表里一眼可辨。
 func cover(sourceID string, w, h int) []string {
 	if w < 9 {
 		w = 9
@@ -111,12 +101,30 @@ func cover(sourceID string, w, h int) []string {
 		h = 3
 	}
 	art := artFor(sourceID)
+	p := paletteFor(sourceID)
 	inner := w - 2
 	rows := h - 2
 	center := rows / 2
 
+	edgeStyle := lipgloss.NewStyle().Foreground(p.fg)
+	nameStyle := lipgloss.NewStyle().Foreground(p.fg).Background(p.bg).Bold(true)
+	motifStyle := lipgloss.NewStyle().Foreground(p.fg)
+
+	// centerStyled 把带样式的内容居中到 inner 列，保证整行宽度不变。
+	centerStyled := func(content string) string {
+		cw := styledWidth(content)
+		if cw >= inner {
+			return padStyled(content, inner)
+		}
+		left := (inner - cw) / 2
+		return spaces(left) + content + spaces(inner-cw-left)
+	}
+	edge := func(left, right, content string) string {
+		return edgeStyle.Render(left) + content + edgeStyle.Render(right)
+	}
+
 	lines := make([]string, 0, h)
-	lines = append(lines, "╭"+strings.Repeat("─", inner)+"╮")
+	lines = append(lines, edgeStyle.Render("╭"+strings.Repeat("─", inner)+"╮"))
 	if rows >= 5 {
 		// 行数够就多留白、只点两行花纹，整框平铺会糊成一片白块。
 		spread := rows / 4
@@ -128,27 +136,27 @@ func cover(sourceID string, w, h int) []string {
 			var content string
 			switch {
 			case i == center:
-				content = centerText(art.Name, inner)
+				content = centerStyled(nameStyle.Render(art.Name))
 			case i == center-spread || i == center+spread:
-				content = centerText(motif, inner)
+				content = centerStyled(motifStyle.Render(truncate(motif, inner)))
 			default:
 				content = spaces(inner)
 			}
-			lines = append(lines, "│"+content+"│")
+			lines = append(lines, edge("│", "│", content))
 		}
 	} else {
 		// 两三行的小框塞不下留白，平铺花纹反而更像一张封面。
 		for i := 0; i < rows; i++ {
 			var content string
 			if i == center {
-				content = centerText(art.Name, inner)
+				content = centerStyled(nameStyle.Render(art.Name))
 			} else {
-				content = tileMotif(art.Motif[i%len(art.Motif)], inner)
+				content = motifStyle.Render(tileMotif(art.Motif[i%len(art.Motif)], inner))
 			}
-			lines = append(lines, "│"+content+"│")
+			lines = append(lines, edge("│", "│", content))
 		}
 	}
-	lines = append(lines, "╰"+strings.Repeat("─", inner)+"╯")
+	lines = append(lines, edgeStyle.Render("╰"+strings.Repeat("─", inner)+"╯"))
 	return lines
 }
 

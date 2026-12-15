@@ -30,10 +30,20 @@ type Source struct {
 	TopSongsFn func(listID string) ([]model.Song, error)
 	StreamFn   func(song *model.Song) (string, error)
 	LyricsFn   func(song *model.Song) (string, error)
+
+	// 推荐歌单能力：分类 → 分类下的歌单 → 歌单歌曲。
+	PlaylistCategoriesFn func() ([]model.PlaylistCategory, error)
+	CategoryPlaylistsFn  func(categoryID string, page, limit int) ([]model.Playlist, error)
+	PlaylistSongsFn      func(playlistID string) ([]model.Song, error)
 }
 
 // HasRanking 报告该平台是否支持排行榜。
 func (s *Source) HasRanking() bool { return s.TopListsFn != nil && s.TopSongsFn != nil }
+
+// HasDiscover 报告该平台是否支持推荐歌单（分类 + 歌单 + 歌曲）。
+func (s *Source) HasDiscover() bool {
+	return s.PlaylistCategoriesFn != nil && s.CategoryPlaylistsFn != nil && s.PlaylistSongsFn != nil
+}
 
 // sodaStream 取汽水音乐的整曲地址。
 // 会员曲缺少应用签名时只会下发 30~60 秒试听片段，直接返回会被当成播放出错，
@@ -64,6 +74,10 @@ func DefaultSources() []*Source {
 			TopSongsFn: kugou.GetTopListSongs,
 			StreamFn:   kugou.GetDownloadURL,
 			LyricsFn:   kugou.GetLyrics,
+
+			PlaylistCategoriesFn: kugou.GetPlaylistCategories,
+			CategoryPlaylistsFn:  kugou.GetCategoryPlaylists,
+			PlaylistSongsFn:      kugou.GetPlaylistSongs,
 		},
 		{
 			ID: "netease", Name: "网易云音乐", Badge: "网易",
@@ -73,6 +87,10 @@ func DefaultSources() []*Source {
 			TopSongsFn: netease.GetTopListSongs,
 			StreamFn:   netease.GetDownloadURL,
 			LyricsFn:   netease.GetLyrics,
+
+			PlaylistCategoriesFn: netease.GetPlaylistCategories,
+			CategoryPlaylistsFn:  netease.GetCategoryPlaylists,
+			PlaylistSongsFn:      netease.GetPlaylistSongs,
 		},
 		{
 			ID: "qq", Name: "QQ 音乐", Badge: "QQ",
@@ -83,6 +101,10 @@ func DefaultSources() []*Source {
 			TopSongsFn: qq.GetTopListSongs,
 			StreamFn:   qq.GetDownloadURL,
 			LyricsFn:   qq.GetLyrics,
+
+			PlaylistCategoriesFn: qq.GetPlaylistCategories,
+			CategoryPlaylistsFn:  qq.GetCategoryPlaylists,
+			PlaylistSongsFn:      qq.GetPlaylistSongs,
 		},
 		{
 			ID: "kuwo", Name: "酷我音乐", Badge: "酷我",
@@ -92,6 +114,10 @@ func DefaultSources() []*Source {
 			TopSongsFn: kuwo.GetTopListSongs,
 			StreamFn:   kuwo.GetDownloadURL,
 			LyricsFn:   kuwo.GetLyrics,
+
+			PlaylistCategoriesFn: kuwo.GetPlaylistCategories,
+			CategoryPlaylistsFn:  kuwo.GetCategoryPlaylists,
+			PlaylistSongsFn:      kuwo.GetPlaylistSongs,
 		},
 		{
 			ID: "migu", Name: "咪咕音乐", Badge: "咪咕",
@@ -110,6 +136,11 @@ func DefaultSources() []*Source {
 			TopSongsFn: soda.GetTopListSongs,
 			StreamFn:   sodaStream,
 			LyricsFn:   soda.GetLyrics,
+
+			// 汽水发现页按 sub_channel_id 取推荐歌单；歌单与官方榜单共用 GetTopListSongs。
+			PlaylistCategoriesFn: soda.GetPlaylistCategories,
+			CategoryPlaylistsFn:  soda.GetCategoryPlaylists,
+			PlaylistSongsFn:      soda.GetTopListSongs,
 		},
 		{
 			// B 站没有官方榜单接口，只提供搜索与播放。
