@@ -31,7 +31,7 @@ func main() {
 		play     = flag.Bool("play", false, "配合 --check 额外验证 取流→缓存→解码→播放（会短暂出声）")
 		showVer  = flag.Bool("version", false, "输出版本号后退出")
 		cover    = flag.String("cover", "auto", "专辑封面：auto 有真封面图时渲染，off 不用真图只用字符封面")
-		image    = flag.String("image", "auto", "封面高清图协议：auto 自动探测 / kitty / quadrant 象限块 / off 关闭（也可用环境变量 MUSIC_TUI_IMAGE）")
+		image    = flag.String("image", "auto", "封面高清图协议：auto 自动探测 / kitty / iterm2 / quadrant 象限块 / off 关闭（也可用环境变量 MUSIC_TUI_IMAGE）")
 	)
 	flag.Parse()
 
@@ -73,6 +73,9 @@ func main() {
 	opts := []tea.ProgramOption{
 		tea.WithAltScreen(),
 		tea.WithMouseCellMotion(), // 开启鼠标：点标签、点行、滚轮、拖进度条
+		// 包装输出：只有真正写到终端的帧才提交图像放置状态，
+		// 防止 Bubble Tea 合并多帧时丢失发图序列。
+		tea.WithOutput(app.ArtWriter(os.Stdout)),
 	}
 
 	// 封面模式：真实封面一律用字符流/图形协议渲染，不走会推进光标的 Sixel。

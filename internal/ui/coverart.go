@@ -110,8 +110,8 @@ func (a *App) thumb(key, sourceID string, w, h int) []string {
 		}
 		return cover(sourceID, w, h)
 	}
-	if a.imgProto == imgKitty {
-		return a.kittyThumb(key, w, h)
+	if a.overlayArt() {
+		return a.overlayThumb(key, w, h)
 	}
 	cacheKey := "thumb:" + key + "|" + strconv.Itoa(w) + "x" + strconv.Itoa(h)
 	if lines, ok := a.coverLines[cacheKey]; ok {

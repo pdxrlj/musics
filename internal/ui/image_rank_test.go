@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"strings"
@@ -25,11 +26,22 @@ func gradientImage(w, h int) image.Image {
 	return img
 }
 
+// applyArtOverlayAndCommit 模拟真实终端写出：渲染后立即提交放置状态。
+// 真实运行时由 ArtWriter 在实际写出含发图序列的帧时提交。
+func applyArtOverlayAndCommit(app *App, frame string) string {
+	out := app.applyArtOverlay(frame)
+	app.commitArtFrame([]byte(out))
+	return out
+}
+
 // TestParseImageMode 校验命令行 / 环境变量的协议取值解析。
 func TestParseImageMode(t *testing.T) {
 	cases := map[string]imageProtocol{
 		"kitty":    imgKitty,
 		"KITTY":    imgKitty,
+		"iterm":    imgIterm,
+		"iterm2":   imgIterm,
+		"inline":   imgIterm,
 		"quadrant": imgQuadrant,
 		"blocks":   imgQuadrant,
 		"off":      imgOff,
@@ -43,8 +55,37 @@ func TestParseImageMode(t *testing.T) {
 	if parseImageMode("auto") == imgOff {
 		t.Fatal("auto 应走自动探测，不应直接关闭")
 	}
-	if (imgKitty).String() != "kitty" || (imgOff).String() != "off" || (imgQuadrant).String() != "quadrant" {
+	if (imgKitty).String() != "kitty" || (imgIterm).String() != "iterm2" || (imgOff).String() != "off" || (imgQuadrant).String() != "quadrant" {
 		t.Fatal("协议名称不符合预期")
+	}
+}
+
+// TestDetectImageProtocolWezTerm 校验 WezTerm 走 iTerm2 内联图协议而不是 Kitty 协议。
+func TestDetectImageProtocolWezTerm(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("GHOSTTY_RESOURCES_DIR", "")
+	t.Setenv("TERM_PROGRAM", "WezTerm")
+	t.Setenv("WEZTERM_EXECUTABLE", `D:\software\WezTerm\wezterm-gui.exe`)
+	if got := detectImageProtocol(); got != imgIterm {
+		t.Fatalf("WezTerm 应判定为 iTerm2 内联图协议，实际 %v", got)
+	}
+
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	t.Setenv("WEZTERM_EXECUTABLE", "")
+	if got := detectImageProtocol(); got != imgIterm {
+		t.Fatalf("iTerm2 应判定为 iTerm2 内联图协议，实际 %v", got)
+	}
+
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	if got := detectImageProtocol(); got != imgKitty {
+		t.Fatalf("Ghostty 应判定为 Kitty 协议，实际 %v", got)
+	}
+
+	t.Setenv("TERM_PROGRAM", "Apple_Terminal")
+	if got := detectImageProtocol(); got != imgQuadrant {
+		t.Fatalf("不支持的终端应退回象限块，实际 %v", got)
 	}
 }
 
@@ -163,7 +204,7 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 	frame := "line0\n" + "╭" + imgSentinel + "──╮" + "\nline2"
 
 	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
-	out := app.applyArtOverlay(frame)
+	out := applyArtOverlayAndCommit(app, frame)
 	if strings.Contains(out, imgSentinel) {
 		t.Fatal("哨兵应被替换掉")
 	}
@@ -181,7 +222,7 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 
 	// 同一位置再次渲染：只抹掉哨兵，不重发图片。
 	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
-	out2 := app.applyArtOverlay(frame)
+	out2 := applyArtOverlayAndCommit(app, frame)
 	if strings.Contains(out2, "a=T") {
 		t.Fatal("位置未变时不应重发图像")
 	}
@@ -193,7 +234,7 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 	}
 
 	// 换页后不再显示封面：插入删除序列。
-	out3 := app.applyArtOverlay("plain frame")
+	out3 := applyArtOverlayAndCommit(app, "plain frame")
 	if !strings.Contains(out3, "a=d,d=I,i=1") {
 		t.Fatalf("离屏时应删除已画的图像: %q", out3)
 	}
@@ -211,7 +252,7 @@ func TestApplyArtOverlayKittyMultiple(t *testing.T) {
 	frame := "top\n" + "x" + artSentinel(0) + "yy" + "\nmid\n" + artSentinel(1) + "zzz"
 
 	app.artReqs = []artRequest{{key: "a", cols: 4, rows: 2}, {key: "b", cols: 5, rows: 3}}
-	out := app.applyArtOverlay(frame)
+	out := applyArtOverlayAndCommit(app, frame)
 	if strings.Count(out, "a=T,f=100") != 2 {
 		t.Fatalf("两张图都应发送传输序列: %q", out)
 	}
@@ -225,7 +266,7 @@ func TestApplyArtOverlayKittyMultiple(t *testing.T) {
 	// 只剩第二张图时（位置不变），只删除第一张的 id，第二张不重发。
 	firstID := app.imgPlaced["a|4x2"].id
 	app.artReqs = []artRequest{{key: "b", cols: 5, rows: 3}}
-	out2 := app.applyArtOverlay("top\n\nmid\n" + artSentinel(0) + "zzz")
+	out2 := applyArtOverlayAndCommit(app, "top\n\nmid\n"+artSentinel(0)+"zzz")
 	if strings.Contains(out2, "a=T") {
 		t.Fatalf("仍在屏幕上的图不应重发: %q", out2)
 	}
@@ -255,7 +296,7 @@ func TestThumbKittyUsesPlaceholder(t *testing.T) {
 	if len(app.artReqs) != 1 || app.artReqs[0].key != "k" || app.artReqs[0].cols != 8 || app.artReqs[0].rows != 4 {
 		t.Fatalf("应登记一次 8x4 的缩略图请求: %+v", app.artReqs)
 	}
-	out := app.applyArtOverlay(strings.Join(lines, "\n"))
+	out := applyArtOverlayAndCommit(app, strings.Join(lines, "\n"))
 	if strings.ContainsAny(out, "\x0e\x0f") {
 		t.Fatal("最终输出不应残留哨兵控制字符")
 	}
@@ -276,6 +317,7 @@ func TestDiscoverThumbsUseKitty(t *testing.T) {
 	shotDiscover(app, shotSongs())
 
 	out := app.View()
+	app.commitArtFrame([]byte(out))
 	if n := strings.Count(out, "a=T,f=100"); n < 3 {
 		t.Fatalf("推荐页多张歌单缩略图应发出 Kitty 序列，实际 %d 次", n)
 	}
@@ -286,6 +328,7 @@ func TestDiscoverThumbsUseKitty(t *testing.T) {
 		t.Fatalf("应记录多张图放置: %+v", app.imgPlaced)
 	}
 	again := app.View()
+	app.commitArtFrame([]byte(again))
 	if strings.Contains(again, "a=T") {
 		t.Fatalf("画面未变时不应重复发图: %q", again)
 	}
@@ -300,7 +343,7 @@ func TestApplyArtOverlayKittyCellBoundResend(t *testing.T) {
 
 	frame1 := "a\n" + artSentinel(0) + "bb\nc"
 	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
-	out1 := app.applyArtOverlay(frame1)
+	out1 := applyArtOverlayAndCommit(app, frame1)
 	if strings.Count(out1, "a=T,f=100") != 1 {
 		t.Fatalf("首帧应发送图像: %q", out1)
 	}
@@ -308,15 +351,142 @@ func TestApplyArtOverlayKittyCellBoundResend(t *testing.T) {
 	// 覆盖行内容变化：同一位置也要补发（先删旧 id 再发新 id）。
 	frame2 := "a\n" + artSentinel(0) + "XX\nc"
 	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
-	out2 := app.applyArtOverlay(frame2)
+	out2 := applyArtOverlayAndCommit(app, frame2)
 	if !strings.Contains(out2, "a=d,d=I,i=1") || strings.Count(out2, "a=T,f=100") != 1 {
 		t.Fatalf("覆盖行重绘后应补发图像: %q", out2)
 	}
 
 	// 行内容没变时不再重发。
 	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
-	out3 := app.applyArtOverlay(frame2)
+	out3 := applyArtOverlayAndCommit(app, frame2)
 	if strings.Contains(out3, "a=T") {
+		t.Fatalf("内容未变不应补发: %q", out3)
+	}
+}
+
+// TestArtWriterCommitsOnImageFrame 校验图像放置状态只在真正写出含发图序列的帧时提交，
+// 防止 Bubble Tea 合并多帧时丢掉某帧的发图序列却把状态记成已放置。
+func TestArtWriterCommitsOnImageFrame(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgIterm
+	app.coverImages["k"] = gradientImage(80, 80)
+	frame := "a\n" + artSentinel(0) + "bb\nc"
+
+	// 第一帧渲染了发图序列，但假设它被 Bubble Tea 的下一帧覆盖、没真正写出。
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	app.applyArtOverlay(frame)
+	if len(app.imgPlaced) != 0 {
+		t.Fatal("未真正写出时不应记录放置状态")
+	}
+
+	// 下一帧仍必须带发图序列，不能因为上一帧"以为发出去了"而漏图。
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out := app.applyArtOverlay(frame)
+	if !strings.Contains(out, "1337;File=inline=1") {
+		t.Fatalf("未提交前下一帧应重新发图: %q", out)
+	}
+
+	// 写出不含发图序列的内容（清屏、光标控制等）不提交状态。
+	app.commitArtFrame([]byte("\x1b[2J"))
+	if len(app.imgPlaced) != 0 {
+		t.Fatal("不含发图序列的写出不应提交状态")
+	}
+
+	// 通过 ArtWriter 真正写出这一帧才提交，并原样透传字节。
+	var buf bytes.Buffer
+	w := app.ArtWriter(&buf)
+	if _, err := w.Write([]byte(out)); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != out {
+		t.Fatalf("ArtWriter 应原样透传输出")
+	}
+	if len(app.imgPlaced) != 1 || app.imgPlaced["k|4x2"].key != "k" {
+		t.Fatalf("写出含发图序列的帧后应提交放置状态: %+v", app.imgPlaced)
+	}
+
+	// 提交后同一画面不再重复发图。
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	if again := app.applyArtOverlay(frame); strings.Contains(again, "1337;File") {
+		t.Fatalf("已提交后不应重复发图: %q", again)
+	}
+}
+
+// TestApplyArtOverlayIterm 校验 iTerm2 内联图协议（WezTerm / iTerm2）的发图序列与离屏处理。
+func TestApplyArtOverlayIterm(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgIterm
+	app.coverImages["k"] = gradientImage(120, 120)
+	frame := "line0\n" + "╭" + imgSentinel + "──╮" + "\nline2"
+
+	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
+	out := applyArtOverlayAndCommit(app, frame)
+	if strings.Contains(out, imgSentinel) || strings.ContainsAny(out, "\x0e\x0f") {
+		t.Fatal("哨兵应被替换掉")
+	}
+	wantSeq := "\x1b]1337;File=inline=1;width=6;height=2;doNotMoveCursor=1:"
+	if !strings.Contains(out, wantSeq) || !strings.HasSuffix(out, "\x07\x1b8\x1b[?25l") {
+		t.Fatalf("应输出 iTerm2 内联图序列并以 BEL 结束、结束后恢复隐藏光标: %q", out)
+	}
+	if strings.Contains(out, "a=T") || strings.Contains(out, "a=d") {
+		t.Fatalf("iTerm2 模式不应出现 Kitty 控制序列: %q", out)
+	}
+	tail := out[len("line0\n╭──╮\nline2"):]
+	// WezTerm 隐藏光标时内联图会错位，发图前需临时显示光标（?25h）。
+	if !strings.HasPrefix(tail, "\x1b[?25h\x1b7") {
+		t.Fatalf("发图应附在帧尾、先显示光标再保存光标: %q", out)
+	}
+	if !strings.Contains(out, "\x1b[2;2H") {
+		t.Fatalf("发图应按绝对坐标定位: %q", out)
+	}
+	if len(app.imgPlaced) != 1 || app.imgPlaced["k|6x2"].key != "k" {
+		t.Fatalf("应记录已放置图像: %+v", app.imgPlaced)
+	}
+
+	// 同一位置再次渲染：不重发。
+	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
+	out2 := applyArtOverlayAndCommit(app, frame)
+	if strings.Contains(out2, "1337;File") {
+		t.Fatal("位置未变时不应重发图像")
+	}
+	if out2 != "line0\n╭──╮\nline2" {
+		t.Fatalf("无需重发时不应附加控制序列: %q", out2)
+	}
+
+	// 换页后离屏：iTerm2 没有按 id 删除的序列，直接不再发图。
+	out3 := applyArtOverlayAndCommit(app, "plain frame")
+	if out3 != "plain frame" {
+		t.Fatalf("iTerm2 模式离屏不应附加删除序列: %q", out3)
+	}
+	if len(app.imgPlaced) != 0 {
+		t.Fatal("离屏后应清空放置记录")
+	}
+}
+
+// TestApplyArtOverlayItermCellBoundResend 校验 iTerm2 模式下覆盖行重绘会原位补发图像。
+func TestApplyArtOverlayItermCellBoundResend(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgIterm
+	app.imgCellBound = true
+	app.coverImages["k"] = gradientImage(80, 80)
+
+	frame1 := "a\n" + artSentinel(0) + "bb\nc"
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out1 := applyArtOverlayAndCommit(app, frame1)
+	if strings.Count(out1, "1337;File=inline=1") != 1 {
+		t.Fatalf("首帧应发送图像: %q", out1)
+	}
+
+	frame2 := "a\n" + artSentinel(0) + "XX\nc"
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out2 := applyArtOverlayAndCommit(app, frame2)
+	if strings.Count(out2, "1337;File=inline=1") != 1 || strings.Contains(out2, "a=d") {
+		t.Fatalf("覆盖行重绘后应原位补发图像且不带删除序列: %q", out2)
+	}
+
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out3 := applyArtOverlayAndCommit(app, frame2)
+	if strings.Contains(out3, "1337;File") {
 		t.Fatalf("内容未变不应补发: %q", out3)
 	}
 }
@@ -325,7 +495,7 @@ func TestApplyArtOverlayKittyCellBoundResend(t *testing.T) {
 func TestApplyArtOverlayQuadrantStripsSentinel(t *testing.T) {
 	app := newTestApp(t)
 	app.imgProto = imgQuadrant
-	out := app.applyArtOverlay("a" + imgSentinel + "b")
+	out := applyArtOverlayAndCommit(app, "a"+imgSentinel+"b")
 	if out != "ab" {
 		t.Fatalf("象限块模式应直接去掉哨兵，实际 %q", out)
 	}

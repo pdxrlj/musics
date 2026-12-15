@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"strings"
 )
@@ -26,7 +27,8 @@ type imageProtocol int
 
 const (
 	imgQuadrant imageProtocol = iota // 24 位色象限块（2×2 子像素/字符格），通用兜底
-	imgKitty                         // Kitty 图形协议
+	imgKitty                         // Kitty 图形协议（kitty / Ghostty）
+	imgIterm                         // iTerm2 内联图协议（WezTerm / iTerm2）
 	imgOff                           // 不加载真实封面
 )
 
@@ -34,6 +36,8 @@ func (p imageProtocol) String() string {
 	switch p {
 	case imgKitty:
 		return "kitty"
+	case imgIterm:
+		return "iterm2"
 	case imgOff:
 		return "off"
 	default:
@@ -46,6 +50,8 @@ func (p imageProtocol) label() string {
 	switch p {
 	case imgKitty:
 		return "Kitty 图形协议（高清）"
+	case imgIterm:
+		return "iTerm2 内联图协议（高清）"
 	case imgOff:
 		return "关闭（只用字符封面）"
 	default:
@@ -58,7 +64,7 @@ func detectImageProtocol() imageProtocol {
 	term := strings.ToLower(os.Getenv("TERM"))
 	prog := strings.ToLower(os.Getenv("TERM_PROGRAM"))
 
-	// tmux / screen 里没有做 passthrough，Kitty 序列会被吞掉或显示成乱码。
+	// tmux / screen 里没有做 passthrough，图形序列会被吞掉或显示成乱码。
 	if os.Getenv("TMUX") != "" || strings.HasPrefix(term, "screen") {
 		return imgQuadrant
 	}
@@ -66,10 +72,15 @@ func detectImageProtocol() imageProtocol {
 	case os.Getenv("KITTY_WINDOW_ID") != "",
 		strings.Contains(term, "kitty"),
 		os.Getenv("GHOSTTY_RESOURCES_DIR") != "",
-		prog == "ghostty",
-		prog == "wezterm",
-		os.Getenv("WEZTERM_EXECUTABLE") != "":
+		prog == "ghostty":
 		return imgKitty
+	// WezTerm 的 Kitty 图形协议在 Windows ConPTY 下不生效（APC 序列会被吞），
+	// 但它完整支持 iTerm2 内联图协议，实测可用，所以 WezTerm 走 iTerm2 协议。
+	case prog == "wezterm",
+		os.Getenv("WEZTERM_EXECUTABLE") != "",
+		prog == "iterm.app",
+		prog == "iterm2":
+		return imgIterm
 	}
 	return imgQuadrant
 }
@@ -79,6 +90,8 @@ func parseImageMode(mode string) imageProtocol {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "kitty":
 		return imgKitty
+	case "iterm", "iterm2", "inline":
+		return imgIterm
 	case "quadrant", "blocks", "halfblock", "halfblocks":
 		return imgQuadrant
 	case "off", "none":
@@ -87,7 +100,7 @@ func parseImageMode(mode string) imageProtocol {
 	return detectImageProtocol()
 }
 
-// SetImageMode 设置封面渲染协议：auto / kitty / quadrant / off。
+// SetImageMode 设置封面渲染协议：auto / kitty / iterm2 / quadrant / off。
 func (a *App) SetImageMode(mode string) {
 	a.imgProto = parseImageMode(mode)
 	// 协议切换后旧的图形放置状态作废。
@@ -95,6 +108,11 @@ func (a *App) SetImageMode(mode string) {
 	a.imgPrevLines = nil
 	a.kittyB64 = nil
 	a.artReqs = a.artReqs[:0]
+}
+
+// overlayArt 判断当前协议是否使用「占位 + 帧尾发图」的覆盖式渲染（Kitty / iTerm2 内联图）。
+func (a *App) overlayArt() bool {
+	return a.imgProto == imgKitty || a.imgProto == imgIterm
 }
 
 // ---- 象限块渲染 ----
@@ -433,6 +451,25 @@ func kittyDeleteSeq(id int) string {
 	return "\x1b_Ga=d,d=I,i=" + itoa(id) + ",q=2\x1b\\"
 }
 
+// artDeleteSeq 返回当前协议下删除一张已绘制图像的序列。
+// iTerm2 内联图没有独立的删除指令，离开页面后覆盖单元格即可清掉。
+func (a *App) artDeleteSeq(id int) string {
+	if a.imgProto != imgKitty {
+		return ""
+	}
+	return kittyDeleteSeq(id)
+}
+
+// itermTransmitSeq 用 iTerm2 内联图协议在光标处显示 PNG。
+// doNotMoveCursor=1 是 WezTerm 支持的扩展，发完图光标不动，方便嵌入整帧渲染。
+func itermTransmitSeq(encoded string, cols, rows int) string {
+	if encoded == "" || cols < 1 || rows < 1 {
+		return ""
+	}
+	return "\x1b]1337;File=inline=1;width=" + itoa(cols) + ";height=" + itoa(rows) +
+		";doNotMoveCursor=1:" + encoded + "\x07"
+}
+
 // kittyEncoded 把图片缩放到 cols×rows 对应的像素尺寸并编码成 PNG base64。
 // 结果按 key+尺寸缓存，WezTerm 这类需要补发图像的终端重发时不用重新编码。
 func (a *App) kittyEncoded(key string, img image.Image, cols, rows int) string {
@@ -556,16 +593,16 @@ func (a *App) artBlock(key, sourceID string, w, h int) []string {
 	if a.coverOff || img == nil || a.imgProto == imgOff {
 		return cover(sourceID, w, h)
 	}
-	if a.imgProto == imgKitty {
+	if a.overlayArt() {
 		// 登记本帧请求，整帧写完后由 applyArtOverlay 在原位发图。
 		sentinel := a.requestArt(key, w-2, h-2)
-		return kittyArtFrame(img, w, h, sentinel)
+		return overlayArtFrame(img, w, h, sentinel)
 	}
 	return quadrantArtFrame(img, w, h)
 }
 
-// kittyThumb 生成 Kitty 模式下的缩略图占位块：整块留白，左上角埋哨兵。
-func (a *App) kittyThumb(key string, w, h int) []string {
+// overlayThumb 生成覆盖式图像协议下的缩略图占位块：整块留白，左上角埋哨兵。
+func (a *App) overlayThumb(key string, w, h int) []string {
 	sentinel := a.requestArt(key, w, h)
 	lines := make([]string, h)
 	lines[0] = sentinel + spaces(w)
@@ -592,9 +629,9 @@ func quadrantArtFrame(img image.Image, w, h int) []string {
 	return lines
 }
 
-// kittyArtFrame 生成 Kitty 模式下的占位块：发光边框照画，内部是空格占位，
+// overlayArtFrame 生成覆盖式图像协议的占位块：发光边框照画，内部是空格占位，
 // 第一行内嵌零宽哨兵，整帧写完后按坐标在原位发图。
-func kittyArtFrame(img image.Image, w, h int, sentinel string) []string {
+func overlayArtFrame(img image.Image, w, h int, sentinel string) []string {
 	innerW, innerH := w-2, h-2
 	c1, c2 := frameColors(img)
 	lines := make([]string, 0, h)
@@ -700,21 +737,74 @@ func frameEdge(c1, c2 rgb, row, rows int, ch string) string {
 	return fgSeq(lerpRGB(c1, c2, t), ch)
 }
 
+// artCommit 是一帧里要提交的图像放置状态：只有这一帧真的写出到终端
+// （Writer 里检测到 ctl 序列）才生效，避免 Bubble Tea 在两次刷新之间
+// 合并多帧、丢掉其中某帧的发图序列却把状态记成已放置。
+type artCommit struct {
+	ctl    string
+	lines  []string
+	placed map[string]imgPlacement
+}
+
+// ArtWriter 返回包装过的终端输出：真正写出含发图序列的帧时提交图像放置状态。
+func (a *App) ArtWriter(out io.Writer) io.Writer {
+	return &artWriter{out: out, app: a}
+}
+
+type artWriter struct {
+	out io.Writer
+	app *App
+}
+
+func (w *artWriter) Write(p []byte) (int, error) {
+	w.app.commitArtFrame(p)
+	return w.out.Write(p)
+}
+
+// commitArtFrame 在当前写出的帧包含待提交的发图序列时，提交放置状态。
+func (a *App) commitArtFrame(p []byte) {
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	pend := a.artPending
+	if pend == nil || pend.ctl == "" {
+		return
+	}
+	if !bytes.Contains(p, []byte(pend.ctl)) {
+		return
+	}
+	a.imgPlaced = pend.placed
+	a.imgPrevLines = pend.lines
+	a.artPending = nil
+}
+
+// resetArtPlacement 清空已放置记录，让下一次渲染重新发送全部图像（清屏/换协议后用）。
+func (a *App) resetArtPlacement() {
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	a.imgPlaced = map[string]imgPlacement{}
+	a.imgPrevLines = nil
+	a.artPending = nil
+}
+
 // applyArtOverlay 在整帧拼好后处理封面占位符：
-//   - 非 Kitty：哨兵直接抹掉，不输出任何图形序列。
-//   - Kitty：先去掉全部哨兵，再把「整帧文本写完之后」要执行的发图/删图序列
-//     用保存/恢复光标包起来附在帧尾（按绝对坐标定位），避免后续文字盖住图像。
+//   - 象限块 / 关闭：哨兵直接抹掉，不输出任何图形序列。
+//   - Kitty / iTerm2 内联图：先去掉全部哨兵，再把「整帧文本写完之后」要执行的
+//     发图/删图序列用保存/恢复光标包起来附在帧尾（按绝对坐标定位），避免后续文字盖住图像。
 func (a *App) applyArtOverlay(frame string) string {
 	reqs := a.artReqs
 	a.artReqs = a.artReqs[:0]
 
-	if a.imgProto != imgKitty {
+	if !a.overlayArt() {
 		lines := strings.Split(frame, "\n")
 		for i, line := range lines {
 			lines[i] = stripArtLine(line, i, nil)
 		}
 		return strings.Join(lines, "\n")
 	}
+
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	a.artPending = nil
 
 	type wanted struct {
 		slot       string
@@ -745,8 +835,6 @@ func (a *App) applyArtOverlay(frame string) string {
 	frame = strings.Join(lines, "\n")
 
 	prev := a.imgPrevLines
-	a.imgPrevLines = append([]string(nil), lines...)
-
 	if a.imgPlaced == nil {
 		a.imgPlaced = map[string]imgPlacement{}
 	}
@@ -777,7 +865,9 @@ func (a *App) applyArtOverlay(frame string) string {
 			continue
 		}
 		if ok {
-			deletes = append(deletes, kittyDeleteSeq(old.id))
+			if seq := a.artDeleteSeq(old.id); seq != "" {
+				deletes = append(deletes, seq)
+			}
 		}
 		img := a.coverImages[w.key]
 		if img == nil {
@@ -791,19 +881,32 @@ func (a *App) applyArtOverlay(frame string) string {
 		a.imgNextID = id
 		next[w.slot] = imgPlacement{key: w.key, id: id, x: w.x, y: w.y, cols: w.cols, rows: w.rows}
 		pos := "\x1b[" + itoa(w.y+1) + ";" + itoa(w.x+1) + "H"
-		sends = append(sends, pos+kittyTransmitSeq(id, encoded, w.cols, w.rows))
+		if a.imgProto == imgIterm {
+			sends = append(sends, pos+itermTransmitSeq(encoded, w.cols, w.rows))
+		} else {
+			sends = append(sends, pos+kittyTransmitSeq(id, encoded, w.cols, w.rows))
+		}
 	}
 	// 不再显示的图按 id 删除。
 	for slot, old := range a.imgPlaced {
 		if _, ok := next[slot]; !ok {
-			deletes = append(deletes, kittyDeleteSeq(old.id))
+			if seq := a.artDeleteSeq(old.id); seq != "" {
+				deletes = append(deletes, seq)
+			}
 		}
 	}
-	a.imgPlaced = next
 	if len(deletes) == 0 && len(sends) == 0 {
+		// 没有要发送的序列（例如 iTerm2 模式下图像离屏）：放置记录直接更新即可。
+		a.imgPlaced = next
+		a.imgPrevLines = append([]string(nil), lines...)
 		return frame
 	}
 	var ctl strings.Builder
+	// WezTerm 在光标隐藏（DECRST ?25l，Bubble Tea 启动后默认隐藏光标）时会把
+	// iTerm2 内联图画到屏幕左下角，这里发图期间临时显示光标，结束后再隐藏回去。
+	if a.imgProto == imgIterm {
+		ctl.WriteString("\x1b[?25h")
+	}
 	ctl.WriteString("\x1b7") // 保存光标
 	for _, d := range deletes {
 		ctl.WriteString(d)
@@ -812,5 +915,11 @@ func (a *App) applyArtOverlay(frame string) string {
 		ctl.WriteString(s)
 	}
 	ctl.WriteString("\x1b8") // 恢复光标
-	return frame + ctl.String()
+	if a.imgProto == imgIterm {
+		ctl.WriteString("\x1b[?25l")
+	}
+	ctlStr := ctl.String()
+	// 放置状态延迟到真正写出这一帧时再提交（见 commitArtFrame）。
+	a.artPending = &artCommit{ctl: ctlStr, lines: append([]string(nil), lines...), placed: next}
+	return frame + ctlStr
 }

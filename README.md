@@ -16,7 +16,7 @@
 - **歌词**：解析 LRC 时间轴，逐句跟随高亮，可手动上下翻动。
 - **历史与收藏**：SQLite 落盘，重启后仍在。
 - **视觉**：深空蓝紫底色 + 极光渐变（紫罗兰 → 玫红 → 青），左侧固定导航栏（含 NOW PLAYING 卡片）、嵌标题圆角面板、键帽提示、来源彩色标记、金/银/铜奖牌序号、整宽渐变进度线 + 控制条的底部播放条。`正在播放` / `歌曲详情` 有真实封面时按终端能力画高清封面（外圈带从封面取色的渐变边框），没有封面时退回纯字符粒子视觉（旋转色相的粒子圆盘、环绕轨道粒子、上升音符与频谱律动条）。
-- **高清封面（终端图形协议）**：优先使用 **Kitty 图形协议**（kitty / Ghostty / WezTerm 自动探测，`C=1` 不移动光标、`q=2` 不回包、按 image id 精确删除；整帧文本写完后按绝对坐标发图，一帧可同时放多张图，不会破坏 TUI 布局）；其余终端退回 **24 位色象限块**（每个字符格 2×2 像素，比半块字符清晰一倍）。协议探测只读环境变量，不向 stdin 发查询，不会和 Bubble Tea 抢输入。
+- **高清封面（终端图形协议）**：自动按终端选择协议——**kitty / Ghostty** 走 **Kitty 图形协议**（`C=1` 不移动光标、`q=2` 不回包、按 image id 精确删除），**WezTerm / iTerm2** 走 **iTerm2 内联图协议**（`\x1b]1337;File=inline=1;width=..;height=..;doNotMoveCursor=1:<base64>\x07`）；整帧文本写完后按绝对坐标发图，一帧可同时放多张图，不会破坏 TUI 布局。其余终端退回 **24 位色象限块**（每个字符格 2×2 像素，比半块字符清晰一倍）。协议探测只读环境变量，不向 stdin 发查询，不会和 Bubble Tea 抢输入。
 - **进度跳转**：进度条可用鼠标按住拖动直接跳转，也可用 `←`/`→`（或 `h`/`l`、`[`/`]`）键逐 5 秒快退快进。
 
 ## 界面
@@ -53,7 +53,7 @@ go build -o music-tui ./cmd/music-tui
 | `--cache-dir` | 用户缓存目录 | 音频缓存目录 |
 | `--volume` | 沿用上次 | 初始音量，`0`~`1` |
 | `--cover` | `auto` | 是否拉取真实专辑 / 歌单 / 榜单封面图，`off` 完全跳过下载只用字符封面 |
-| `--image` | `auto` | 封面图渲染协议：`auto` 自动探测 / `kitty` / `quadrant` 象限块 / `off` 关闭（也可用环境变量 `MUSIC_TUI_IMAGE`） |
+| `--image` | `auto` | 封面图渲染协议：`auto` 自动探测 / `kitty` / `iterm2` / `quadrant` 象限块 / `off` 关闭（也可用环境变量 `MUSIC_TUI_IMAGE`） |
 | `--check` | | 只跑接口与数据库自检，不启动界面 |
 | `--play` | | 配合 `--check` 验证完整播放链路（会出声） |
 | `--version` | | 输出版本号 |
@@ -62,7 +62,8 @@ go build -o music-tui ./cmd/music-tui
 
 ```bash
 music-tui                      # 启动
-music-tui --image kitty        # 强制使用 Kitty 图形协议（kitty / Ghostty / WezTerm）
+music-tui --image kitty        # 强制使用 Kitty 图形协议（kitty / Ghostty）
+music-tui --image iterm2       # 强制使用 iTerm2 内联图协议（WezTerm / iTerm2）
 music-tui --image quadrant     # 强制使用 24 位色象限块
 music-tui --image off          # 不渲染真实封面图（仍可用字符封面）
 music-tui --cover off          # 网络受限时不拉封面
@@ -73,9 +74,10 @@ music-tui --check --play       # 排查取流/解码/声卡问题
 ### 终端要求
 
 - 24 位真彩终端即可正常使用（象限块封面与所有渐变配色都走字符流）。
-- 想获得像素级高清封面：使用支持 **Kitty 图形协议** 的终端（kitty、Ghostty、WezTerm 等），启动时会自动探测；也可以 `--image kitty` 强制开启。推荐页歌单卡片、侧边栏正在播放缩略图、排行榜信息头、搜索预览条、歌曲详情与正在播放页的封面都会走高清图。按 `?` 打开帮助可在底部看到当前实际使用的渲染协议。
-- WezTerm 用户请确认配置里 `enable_kitty_graphics = true`（2024 年后的版本默认开启；若你在 `wezterm.lua` 里手动关过，需要改回来并重载配置）。tmux / screen 下会自动退回象限块，避免序列被吞。
-- 不发送 Sixel（它会推进光标并占用多行，与 Bubble Tea 逐行差量渲染对不上，旧版满屏花屏就是它造成的）；Kitty 序列使用 `C=1` 不移动光标，整帧文本写完后按绝对坐标发图并用保存/恢复光标包住，整帧行列数保持不变。
+- 想获得像素级高清封面：启动时会自动探测协议——kitty / Ghostty 走 **Kitty 图形协议**，WezTerm / iTerm2 走 **iTerm2 内联图协议**，也可以 `--image kitty` / `--image iterm2` 强制指定。推荐页歌单卡片、侧边栏正在播放缩略图、排行榜信息头、搜索预览条、歌曲详情与正在播放页的封面都会走高清图。按 `?` 打开帮助可在底部看到当前实际使用的渲染协议。
+- **WezTerm 说明**：WezTerm 的 Kitty 图形协议在 Windows ConPTY 下实测不生效（发图后画面是黑块/空白），所以 WezTerm 默认走 iTerm2 内联图协议（`doNotMoveCursor=1` 不移动光标，实测显示正常），无需额外配置。WezTerm 在光标隐藏时会把内联图画到屏幕左下角，程序发图时会临时显示光标、发完立即隐藏；且只有真正写出到终端的帧才提交放置状态，避免 Bubble Tea 合并多帧时漏图。
+- tmux / screen 下会自动退回象限块，避免序列被吞。
+- 不发送 Sixel（它会推进光标并占用多行，与 Bubble Tea 逐行差量渲染对不上，旧版满屏花屏就是它造成的）；Kitty / iTerm2 序列都不移动光标，整帧文本写完后按绝对坐标发图并用保存/恢复光标包住，整帧行列数保持不变。WezTerm 会把图像绑在单元格上，覆盖到图像的行重绘时会自动补发一次。
 
 ## 快捷键
 

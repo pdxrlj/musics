@@ -5,6 +5,7 @@ import (
 	"image"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -73,9 +74,11 @@ type App struct {
 	artReqs      []artRequest
 	imgProto     imageProtocol           // 终端封面图渲染协议
 	imgCellBound bool                    // 终端是否把 Kitty 图像绑在单元格上（如 WezTerm），重绘覆盖行后需补发
-	imgPlaced    map[string]imgPlacement // Kitty 模式下当前已画在终端上的图（按槽位记录）
+	imgPlaced    map[string]imgPlacement // Kitty / iTerm2 模式下当前已画在终端上的图（按槽位记录）
 	imgPrevLines []string                // 上一帧去掉哨兵后的行内容，用于判断图像是否被重绘覆盖
 	imgNextID    int
+	artMu        sync.Mutex        // 保护 imgPlaced / imgPrevLines / artPending（渲染 goroutine 与 View 共享）
+	artPending   *artCommit        // 本帧待提交的放置状态，真正写出终端时才生效
 	kittyB64     map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
 	drag         *dragState        // 正在拖动进度条时的会话状态
 	tabStack     []Tab             // 标签页来路，供 esc 回退
@@ -181,6 +184,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
+		// 尺寸变化会触发清屏，已放置的图形会被清掉，需要下一帧重新发送。
+		a.resetArtPlacement()
 		a.search.input.Width = clampInt(msg.Width-28, 20, 64)
 		// 尺寸变化后旧画面的行会错位，不清屏会留下上一帧的残留。
 		return a, tea.ClearScreen
