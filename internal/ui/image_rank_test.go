@@ -649,9 +649,9 @@ func TestRankChartHeaderShape(t *testing.T) {
 		Extra:       map[string]string{"group": "特色榜"},
 	}
 	src, _ := app.cat.Source("kugou")
-	header := app.rankChartHeader(entry, src, 70, 14)
-	if len(header) != 14 {
-		t.Fatalf("信息头应有 14 行，实际 %d", len(header))
+	header := app.rankChartHeader(entry, src, 70, 10)
+	if len(header) != 10 {
+		t.Fatalf("信息头应有 10 行，实际 %d", len(header))
 	}
 	for i, line := range header {
 		if w := styledWidth(line); w != 70 {
@@ -671,5 +671,24 @@ func TestRankChartHeaderShape(t *testing.T) {
 	// 高度不足时不显示信息头。
 	if got := app.rankChartHeader(entry, src, 70, 5); got != nil {
 		t.Fatalf("行数不足应返回 nil，实际 %d 行", len(got))
+	}
+}
+
+// TestRankHeaderHeightCompact 校验榜单信息头高度封顶 10 行，高终端下不再占用过多空间。
+func TestRankHeaderHeightCompact(t *testing.T) {
+	cases := []struct {
+		bodyH int
+		want  int
+	}{
+		{60, 10}, // 高终端：封顶 10 行
+		{40, 10},
+		{14, 10},
+		{12, 8}, // 空间紧张时降到 8 行
+		{10, 0}, // 放不下就不显示
+	}
+	for _, c := range cases {
+		if got := rankHeaderHeight(c.bodyH); got != c.want {
+			t.Fatalf("bodyH=%d 时信息头高度应为 %d，实际 %d", c.bodyH, c.want, got)
+		}
 	}
 }

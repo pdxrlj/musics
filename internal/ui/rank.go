@@ -12,15 +12,10 @@ import (
 
 // rankHeaderHeight 按右栏可用行数给出榜单信息头高度；空间不足返回 0 不显示。
 // 高度取偶数档位，保证封面块（宽 = 2×高 - 2）内部接近正方形。
+// 最高 10 行：标题 + 元信息胶囊 + 简介 + TOP 3 刚好排满，不再占用半个屏幕。
 func rankHeaderHeight(bodyH int) int {
 	h := bodyH - 4 // 至少还要留空行 + 列头 + 一首歌
 	switch {
-	case h >= 26:
-		return 16
-	case h >= 14:
-		return 14
-	case h >= 12:
-		return 12
 	case h >= 10:
 		return 10
 	case h >= 8:
