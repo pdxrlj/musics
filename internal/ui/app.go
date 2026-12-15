@@ -79,6 +79,7 @@ type App struct {
 	imgNextID    int
 	artMu        sync.Mutex        // 保护 imgPlaced / imgPrevLines / artPending（渲染 goroutine 与 View 共享）
 	artPending   *artCommit        // 本帧待提交的放置状态，真正写出终端时才生效
+	artNonce     int               // 每次发图递增，保证帧尾控制序列与上一帧不同（见 applyArtOverlay）
 	kittyB64     map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
 	drag         *dragState        // 正在拖动进度条时的会话状态
 	tabStack     []Tab             // 标签页来路，供 esc 回退

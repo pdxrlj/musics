@@ -908,6 +908,13 @@ func (a *App) applyArtOverlay(frame string) string {
 		ctl.WriteString("\x1b[?25h")
 	}
 	ctl.WriteString("\x1b7") // 保存光标
+	// Bubble Tea 的差量渲染逐行比较，与上一帧完全相同的行会整行跳过（连同行尾拼的
+	// 控制序列）。补发同一张图时控制序列本来与上一帧逐字节相同，会被整行跳过，
+	// 于是被重绘行擦掉的图像永远补不回来，屏幕上就出现横向黑带。
+	// 保存光标后插入一个只移动光标列号的帧序号：后面的发图序列都自带绝对定位，
+	// 结束时恢复光标，所以它没有任何可见效果，只保证帧尾每次都不一样、一定被写出。
+	a.artNonce++
+	ctl.WriteString("\x1b[" + itoa(a.artNonce%9+1) + "G")
 	for _, d := range deletes {
 		ctl.WriteString(d)
 	}

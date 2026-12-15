@@ -491,6 +491,45 @@ func TestApplyArtOverlayItermCellBoundResend(t *testing.T) {
 	}
 }
 
+// TestArtOverlayResendNotSkippedByDiffRenderer 校验补发同一张图时帧尾控制序列与上一帧不同。
+// Bubble Tea 的逐行差量渲染会整行跳过与上一帧相同的行（含行尾控制序列），
+// 若补发序列完全一样就会被丢掉，被重绘行擦掉的图像补不回来（屏幕上出现横向黑带）。
+func TestArtOverlayResendNotSkippedByDiffRenderer(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgIterm
+	app.imgCellBound = true
+	app.coverImages["k"] = gradientImage(80, 80)
+
+	// 模拟标准渲染器：只有与上一帧不同的行才会真正写到终端。
+	var last []string
+	flush := func(body string) string {
+		app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+		frame := "top\n" + artSentinel(0) + "    \n" + body + "\n    \nfoot"
+		out := applyArtOverlayAndCommit(app, frame)
+		lines := strings.Split(out, "\n")
+		var written strings.Builder
+		for i, line := range lines {
+			if i < len(last) && last[i] == line {
+				continue
+			}
+			written.WriteString(line)
+		}
+		last = lines
+		return written.String()
+	}
+
+	if got := flush("00:43"); strings.Count(got, "1337;File=inline=1") != 1 {
+		t.Fatalf("首帧应发送图像: %q", got)
+	}
+	// 进度行变化导致覆盖行重绘，需要补发；补发序列必须真的写到终端。
+	if got := flush("00:44"); strings.Count(got, "1337;File=inline=1") != 1 {
+		t.Fatalf("覆盖行重绘后的补发不应被差量渲染跳过: %q", got)
+	}
+	if got := flush("00:45"); strings.Count(got, "1337;File=inline=1") != 1 {
+		t.Fatalf("再次补发不应被差量渲染跳过: %q", got)
+	}
+}
+
 // TestApplyArtOverlayQuadrantStripsSentinel 校验非 Kitty 模式下哨兵只被抹掉，不输出图形序列。
 func TestApplyArtOverlayQuadrantStripsSentinel(t *testing.T) {
 	app := newTestApp(t)
