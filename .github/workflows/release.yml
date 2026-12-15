@@ -1,0 +1,133 @@
+name: Release
+
+# 打 v* 标签（如 v0.0.1）时自动编译三平台二进制、生成 Scoop 清单并创建 GitHub Release。
+# 也可在 Actions 页面手动触发：选择标签 v0.0.1 运行即可补发该版本的发布资产。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '手动构建的版本号（tag 推送时自动取标签）'
+        required: false
+        default: dev
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: 编译 ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: music-tui-linux-amd64
+          - os: macos-latest
+            asset: music-tui-darwin-arm64
+          - os: windows-latest
+            asset: music-tui-windows-amd64.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # beep/oto 在 Linux 上链接 ALSA，缺头文件会直接编译失败。
+      - name: 安装 ALSA 头文件
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: 编译二进制
+        run: |
+          mkdir -p dist
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="${{ inputs.version }}"
+          fi
+          go build -trimpath -ldflags "-s -w -X main.version=$ver" -o "dist/${{ matrix.asset }}" ./cmd/music-tui
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  scoop-manifest:
+    name: 生成 Scoop 清单
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 写 music-tui.json
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          repo="$GITHUB_REPOSITORY"
+          win="music-tui-windows-amd64.exe"
+          hash="$(sha256sum "dist/$win" | cut -d' ' -f1)"
+          cat > dist/music-tui.json <<EOF
+          {
+              "version": "$ver",
+              "description": "多源音乐 TUI 播放器",
+              "homepage": "https://github.com/$repo",
+              "architecture": {
+                  "64bit": {
+                      "url": "https://github.com/$repo/releases/download/v$ver/$win",
+                      "hash": "$hash",
+                      "bin": [["$win", "music-tui"]]
+                  }
+              },
+              "checkver": {
+                  "github": "https://github.com/$repo"
+              },
+              "autoupdate": {
+                  "architecture": {
+                      "64bit": {
+                          "url": "https://github.com/$repo/releases/download/v\$version/$win"
+                      }
+                  }
+              }
+          }
+          EOF
+          python3 -m json.tool dist/music-tui.json > /dev/null
+
+      - name: 上传 Scoop 清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-tui.json
+          path: dist/music-tui.json
+          if-no-files-found: error
+
+  release:
+    name: 创建 GitHub Release
+    needs: [build, scoop-manifest]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 发布 Release（含全部二进制与 Scoop 清单）
+        uses: softprops/action-gh-release@v2
+        with:
+          name: music-tui ${{ github.ref_name }}
+          files: dist/*
+          generate_release_notes: true

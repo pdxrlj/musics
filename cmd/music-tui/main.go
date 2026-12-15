@@ -20,7 +20,8 @@ import (
 	"music_demo/internal/ui"
 )
 
-const version = "0.0.1"
+// version 由发布流程通过 -ldflags "-X main.version=..." 注入，默认用于本地构建。
+var version = "0.0.1"
 
 func main() {
 	var (
