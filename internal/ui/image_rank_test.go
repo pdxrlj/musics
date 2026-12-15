@@ -525,6 +525,58 @@ func TestBuildRankRowsGroups(t *testing.T) {
 	}
 }
 
+// TestGroupRankEntriesMatchesDisplayOrder 校验榜单按分组重排后，切片下标顺序与左栏展示顺序一致。
+// 酷狗接口返回的榜单在分组之间是交错的（热门榜、曲风榜混排），若按原始下标 ±1 移动，
+// 高亮会在屏幕上跨分组乱跳。
+func TestGroupRankEntriesMatchesDisplayOrder(t *testing.T) {
+	lists := []model.TopList{
+		{ID: "hot", Name: "热门单曲", Extra: map[string]string{"group": "热门"}},
+		{ID: "top500", Name: "TOP500", Extra: map[string]string{"group": "热门榜"}},
+		{ID: "mainland", Name: "内地榜", Extra: map[string]string{"group": "热门榜"}},
+		{ID: "guochao", Name: "国潮音乐榜", Extra: map[string]string{"group": "曲风榜"}},
+		{ID: "shipinhao", Name: "视频号热歌榜", Extra: map[string]string{"group": "热门榜"}},
+		{ID: "minyao", Name: "民谣榜", Extra: map[string]string{"group": "曲风榜"}},
+		{ID: "wangluo", Name: "网络热歌榜", Extra: map[string]string{"group": "热门榜"}},
+	}
+	got := groupRankEntries(lists)
+	want := []string{"热门单曲", "TOP500", "内地榜", "视频号热歌榜", "网络热歌榜", "国潮音乐榜", "民谣榜"}
+	if len(got) != len(want) {
+		t.Fatalf("重排后条数应为 %d，实际 %d", len(want), len(got))
+	}
+	for i, name := range want {
+		if got[i].Name != name {
+			t.Fatalf("第 %d 项应为 %s，实际 %s", i, name, got[i].Name)
+		}
+	}
+	// 左栏展示顺序（去掉分组标题行）应与重排后的切片下标一一对应。
+	rows := buildRankRows(got)
+	next := 0
+	for _, r := range rows {
+		if r.header != "" {
+			continue
+		}
+		if r.idx != next {
+			t.Fatalf("展示行下标应连续递增：期望 %d，实际 %d（%s）", next, r.idx, got[r.idx].Name)
+		}
+		next++
+	}
+	// 逐项移动：从“国潮音乐榜”按 j 应到“民谣榜”，而不是跳到别的分组。
+	app := newTestApp(t)
+	app.tab = TabRank
+	app.rank.focus = 0
+	app.rank.lists = got
+	app.rank.listSel = 5
+	app.moveCursor(1)
+	if app.rank.listSel != 6 || app.rank.lists[app.rank.listSel].Name != "民谣榜" {
+		t.Fatalf("从国潮音乐榜下移应到民谣榜，实际选中 %d(%s)", app.rank.listSel, app.rank.lists[app.rank.listSel].Name)
+	}
+	app.rank.listSel = 3
+	app.moveCursor(1)
+	if app.rank.listSel != 4 || app.rank.lists[app.rank.listSel].Name != "网络热歌榜" {
+		t.Fatalf("从视频号热歌榜下移应到网络热歌榜，实际选中 %d(%s)", app.rank.listSel, app.rank.lists[app.rank.listSel].Name)
+	}
+}
+
 // TestWindowForRowKeepsSelectionVisible 校验按显示行滚动的窗口计算。
 func TestWindowForRowKeepsSelectionVisible(t *testing.T) {
 	off := 0

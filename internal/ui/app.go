@@ -1262,6 +1262,9 @@ func (a *App) onRankLists(msg rankListsMsg) (tea.Model, tea.Cmd) {
 		a.setNotice("该来源没有可用榜单")
 		return a, nil
 	}
+	// 接口返回的榜单按分组是交错的，这里统一重排成左栏的展示顺序，
+	// 否则 listSel+1 会跳到屏幕上相隔很远的另一个分组的榜单。
+	entries = groupRankEntries(entries)
 	a.rank.lists = entries
 	a.rank.listSel = 0
 	a.rank.listOff = 0

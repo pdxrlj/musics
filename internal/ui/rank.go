@@ -58,6 +58,29 @@ type rankRow struct {
 	idx    int // -1 表示分组标题
 }
 
+// groupRankEntries 把接口返回的榜单按分组连续重排：分组按首次出现顺序、组内保持原顺序。
+// 接口返回的榜单在各分组之间是交错的，而左栏是按分组连续展示的；
+// 重排后切片下标顺序与左栏展示顺序一致，j/k 与上下键逐项移动时不会在屏幕上乱跳。
+func groupRankEntries(lists []model.TopList) []model.TopList {
+	order := make([]string, 0, 8)
+	groups := map[string][]model.TopList{}
+	for _, tl := range lists {
+		g := strings.TrimSpace(tl.Extra["group"])
+		if g == "" {
+			g = "榜单"
+		}
+		if _, ok := groups[g]; !ok {
+			order = append(order, g)
+		}
+		groups[g] = append(groups[g], tl)
+	}
+	out := make([]model.TopList, 0, len(lists))
+	for _, g := range order {
+		out = append(out, groups[g]...)
+	}
+	return out
+}
+
 // buildRankRows 把榜单按 Extra["group"] 分组展开成显示行，保持首次出现的分组顺序。
 func buildRankRows(lists []model.TopList) []rankRow {
 	order := make([]string, 0, 8)
