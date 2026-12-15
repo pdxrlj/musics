@@ -32,10 +32,22 @@ const (
 var tabTitles = []string{"推荐", "搜索", "排行", "历史", "收藏"}
 
 // App 是 bubbletea 的根 Model。
+// playerControl 是界面用到的播放器能力；抽成接口方便测试替换。
+type playerControl interface {
+	Play(ctx context.Context, song catalog.Song)
+	Toggle()
+	Seek(delta time.Duration)
+	SeekTo(target time.Duration)
+	SetVolume(v float64)
+	Volume() float64
+	Status() media.Status
+	AudioError() string
+}
+
 type App struct {
 	cat    *catalog.Catalog
 	store  *store.Store
-	player *media.Player
+	player playerControl
 	queue  *catalog.Queue
 
 	sources         []*catalog.Source
@@ -1545,7 +1557,7 @@ func (a *App) handleDetailKey(key string) tea.Cmd {
 		a.detail.open = false
 	case "enter", "p":
 		return a.startPlay(a.detail.song)
-	case "space":
+	case " ", "space":
 		a.player.Toggle()
 	case "f":
 		return a.toggleFavoriteOf(a.detail.song)

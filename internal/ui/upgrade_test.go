@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -397,6 +398,49 @@ func TestDetailPageShowsSongInfo(t *testing.T) {
 	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
 	if app.detail.open {
 		t.Fatal("esc 应返回列表")
+	}
+}
+
+// fakePlayer 记录空格暂停等调用的假播放器。
+type fakePlayer struct {
+	status  media.Status
+	toggles int
+}
+
+func (f *fakePlayer) Play(context.Context, catalog.Song) {}
+func (f *fakePlayer) Toggle()                            { f.toggles++ }
+func (f *fakePlayer) Seek(time.Duration)                 {}
+func (f *fakePlayer) SeekTo(time.Duration)               {}
+func (f *fakePlayer) SetVolume(float64)                  {}
+func (f *fakePlayer) Volume() float64                    { return 0.7 }
+func (f *fakePlayer) Status() media.Status               { return f.status }
+func (f *fakePlayer) AudioError() string                 { return "" }
+
+// TestSpaceTogglesPlaybackOnAllPages 校验空格键在列表页、播放页、详情页都能暂停/继续。
+// Bubble Tea 对空格键的 String() 是 " "（不是 "space"），只写 "space" 会让该页空格无效。
+func TestSpaceTogglesPlaybackOnAllPages(t *testing.T) {
+	app := newTestApp(t)
+	fake := &fakePlayer{}
+	app.player = fake
+	songs := loadSample(app)
+	space := tea.KeyMsg{Type: tea.KeySpace}
+
+	// 列表页。
+	app.Update(space)
+
+	// 播放页。
+	app.now.open = true
+	app.now.song = songs[0]
+	app.Update(space)
+
+	// 详情页。
+	app.now.open = false
+	app.detail.open = true
+	app.detail.song = songs[0]
+	app.Update(space)
+
+	if fake.toggles != 3 {
+		t.Fatalf("三个页面的空格键都应切换播放/暂停，实际触发 %d 次", fake.toggles)
 	}
 }
 
