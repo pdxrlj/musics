@@ -25,7 +25,7 @@ func (a *App) View() string {
 	a.bottomBar = barHit{}
 	a.discoverGeom = discoverGeom{}
 	a.rankGeom = rankGeom{}
-	a.artReq = artRequest{}
+	a.artReqs = a.artReqs[:0]
 
 	out := lipgloss.JoinVertical(lipgloss.Left,
 		a.viewMainArea(),
@@ -981,6 +981,7 @@ func (a *App) viewHelp(w, h int) string {
 	for _, entry := range entries {
 		lines = append(lines, styleAccent.Render(padRight(entry[0], keyW))+" "+entry[1])
 	}
+	lines = append(lines, "", styleFaint.Render("当前封面渲染："+a.imgProto.label()+"（--image kitty/quadrant/off 可切换）"))
 
 	box := overlayBox(styleAccent, lines, w, h)
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)

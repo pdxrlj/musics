@@ -25,6 +25,8 @@ func newTestApp(t *testing.T) *App {
 	app := New(catalog.New(), db, media.NewPlayer(catalog.New(), nil, 0.5))
 	app.width = 110
 	app.height = 34
+	// 测试环境可能运行在 WezTerm 里，固定为 false 让图像补发测试结果确定。
+	app.imgCellBound = false
 	return app
 }
 

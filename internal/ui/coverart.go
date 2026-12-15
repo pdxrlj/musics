@@ -95,7 +95,8 @@ func (a *App) hasCover(key string) bool {
 	return a.coverImages[key] != nil
 }
 
-// thumb 返回 w×h 的小尺寸缩略图：有真实封面时用象限块渲染，否则退回字符封面。
+// thumb 返回 w×h 的小尺寸缩略图：有真实封面时按当前协议渲染（Kitty 高清图或象限块），
+// 否则退回字符封面。
 func (a *App) thumb(key, sourceID string, w, h int) []string {
 	if w < 1 {
 		w = 1
@@ -108,6 +109,9 @@ func (a *App) thumb(key, sourceID string, w, h int) []string {
 			return miniCover(sourceID, w, h)
 		}
 		return cover(sourceID, w, h)
+	}
+	if a.imgProto == imgKitty {
+		return a.kittyThumb(key, w, h)
 	}
 	cacheKey := "thumb:" + key + "|" + strconv.Itoa(w) + "x" + strconv.Itoa(h)
 	if lines, ok := a.coverLines[cacheKey]; ok {

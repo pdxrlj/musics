@@ -70,13 +70,16 @@ type App struct {
 	bottomBar    barHit // 底部播放条进度行的屏幕位置
 	discoverGeom discoverGeom
 	rankGeom     rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
-	artReq       artRequest
-	imgProto     imageProtocol // 终端封面图渲染协议
-	imgPlaced    imgPlacement  // Kitty 模式下当前已画在终端上的图
+	artReqs      []artRequest
+	imgProto     imageProtocol           // 终端封面图渲染协议
+	imgCellBound bool                    // 终端是否把 Kitty 图像绑在单元格上（如 WezTerm），重绘覆盖行后需补发
+	imgPlaced    map[string]imgPlacement // Kitty 模式下当前已画在终端上的图（按槽位记录）
+	imgPrevLines []string                // 上一帧去掉哨兵后的行内容，用于判断图像是否被重绘覆盖
 	imgNextID    int
-	drag         *dragState // 正在拖动进度条时的会话状态
-	tabStack     []Tab      // 标签页来路，供 esc 回退
-	escAt        time.Time  // 上一次在根层按 esc 的时间，用于二次确认退出
+	kittyB64     map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
+	drag         *dragState        // 正在拖动进度条时的会话状态
+	tabStack     []Tab             // 标签页来路，供 esc 回退
+	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
 	noticeAt   time.Time
@@ -144,6 +147,7 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 		coverDir:        coverCacheDir(st),
 		needRankHint:    needRankHint,
 		imgProto:        detectImageProtocol(),
+		imgCellBound:    isCellBoundImages(),
 	}
 }
 

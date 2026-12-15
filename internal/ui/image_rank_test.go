@@ -162,7 +162,7 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 	app.coverImages["k"] = gradientImage(120, 120)
 	frame := "line0\n" + "╭" + imgSentinel + "──╮" + "\nline2"
 
-	app.artReq = artRequest{key: "k", cols: 6, rows: 2}
+	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
 	out := app.applyArtOverlay(frame)
 	if strings.Contains(out, imgSentinel) {
 		t.Fatal("哨兵应被替换掉")
@@ -170,12 +170,17 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 	if !strings.Contains(out, "\x1b_Ga=T,f=100,i=1") || !strings.Contains(out, "C=1,q=2") {
 		t.Fatalf("应输出不移动光标、不回包的 Kitty 传输序列: %q", out)
 	}
-	if app.imgPlaced.key != "k" || app.imgPlaced.id != 1 {
+	// 发图定位在占位块左上角（第 2 行第 2 列），并用保存/恢复光标包住。
+	if !strings.Contains(out, "\x1b[2;2H") || !strings.HasPrefix(out[len("line0\n╭──╮\nline2"):], "\x1b7") ||
+		!strings.HasSuffix(out, "\x1b8") {
+		t.Fatalf("发图应附在帧尾、按绝对坐标定位并保存/恢复光标: %q", out)
+	}
+	if len(app.imgPlaced) != 1 || app.imgPlaced["k|6x2"].id != 1 || app.imgPlaced["k|6x2"].key != "k" {
 		t.Fatalf("应记录已放置图像: %+v", app.imgPlaced)
 	}
 
 	// 同一位置再次渲染：只抹掉哨兵，不重发图片。
-	app.artReq = artRequest{key: "k", cols: 6, rows: 2}
+	app.artReqs = []artRequest{{key: "k", cols: 6, rows: 2}}
 	out2 := app.applyArtOverlay(frame)
 	if strings.Contains(out2, "a=T") {
 		t.Fatal("位置未变时不应重发图像")
@@ -183,14 +188,136 @@ func TestApplyArtOverlayKitty(t *testing.T) {
 	if strings.Contains(out2, imgSentinel) {
 		t.Fatal("哨兵应被清掉")
 	}
+	if out2 != "line0\n╭──╮\nline2" {
+		t.Fatalf("无需重发时不应附加控制序列: %q", out2)
+	}
 
-	// 换页后不再显示封面：帧首插入删除序列。
+	// 换页后不再显示封面：插入删除序列。
 	out3 := app.applyArtOverlay("plain frame")
 	if !strings.Contains(out3, "a=d,d=I,i=1") {
 		t.Fatalf("离屏时应删除已画的图像: %q", out3)
 	}
-	if app.imgPlaced.key != "" {
+	if len(app.imgPlaced) != 0 {
 		t.Fatal("删除后应清空放置记录")
+	}
+}
+
+// TestApplyArtOverlayKittyMultiple 校验一帧多图：各自独立 id、位置与删除。
+func TestApplyArtOverlayKittyMultiple(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgKitty
+	app.coverImages["a"] = gradientImage(80, 80)
+	app.coverImages["b"] = gradientImage(80, 80)
+	frame := "top\n" + "x" + artSentinel(0) + "yy" + "\nmid\n" + artSentinel(1) + "zzz"
+
+	app.artReqs = []artRequest{{key: "a", cols: 4, rows: 2}, {key: "b", cols: 5, rows: 3}}
+	out := app.applyArtOverlay(frame)
+	if strings.Count(out, "a=T,f=100") != 2 {
+		t.Fatalf("两张图都应发送传输序列: %q", out)
+	}
+	if !strings.Contains(out, "\x1b[2;2H") || !strings.Contains(out, "\x1b[4;1H") {
+		t.Fatalf("两张图应分别定位到各自占位位置: %q", out)
+	}
+	if len(app.imgPlaced) != 2 {
+		t.Fatalf("应记录两张已放置图像，实际 %+v", app.imgPlaced)
+	}
+
+	// 只剩第二张图时（位置不变），只删除第一张的 id，第二张不重发。
+	firstID := app.imgPlaced["a|4x2"].id
+	app.artReqs = []artRequest{{key: "b", cols: 5, rows: 3}}
+	out2 := app.applyArtOverlay("top\n\nmid\n" + artSentinel(0) + "zzz")
+	if strings.Contains(out2, "a=T") {
+		t.Fatalf("仍在屏幕上的图不应重发: %q", out2)
+	}
+	if !strings.Contains(out2, "a=d,d=I,i="+itoa(firstID)) {
+		t.Fatalf("应删除已离屏的第一张图 id=%d: %q", firstID, out2)
+	}
+	if len(app.imgPlaced) != 1 {
+		t.Fatalf("删除后应只剩第二张图: %+v", app.imgPlaced)
+	}
+}
+
+// TestThumbKittyUsesPlaceholder 校验 Kitty 模式下缩略图输出零宽占位，整帧后由 overlay 发图。
+func TestThumbKittyUsesPlaceholder(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgKitty
+	app.coverImages["k"] = gradientImage(80, 80)
+
+	lines := app.thumb("k", "kugou", 8, 4)
+	if len(lines) != 4 {
+		t.Fatalf("Kitty 缩略图应有 4 行，实际 %d", len(lines))
+	}
+	for i, line := range lines {
+		if w := styledWidth(line); w != 8 {
+			t.Fatalf("第 %d 行宽 %d，期望 8（哨兵应为零宽）", i, w)
+		}
+	}
+	if len(app.artReqs) != 1 || app.artReqs[0].key != "k" || app.artReqs[0].cols != 8 || app.artReqs[0].rows != 4 {
+		t.Fatalf("应登记一次 8x4 的缩略图请求: %+v", app.artReqs)
+	}
+	out := app.applyArtOverlay(strings.Join(lines, "\n"))
+	if strings.ContainsAny(out, "\x0e\x0f") {
+		t.Fatal("最终输出不应残留哨兵控制字符")
+	}
+	if !strings.Contains(out, "a=T,f=100,i=1") || !strings.Contains(out, "\x1b[1;1H") {
+		t.Fatalf("缩略图应在原位发出 Kitty 序列: %q", out)
+	}
+	if len(app.imgPlaced) != 1 {
+		t.Fatalf("应记录缩略图放置: %+v", app.imgPlaced)
+	}
+}
+
+// TestDiscoverThumbsUseKitty 校验推荐页的歌单缩略图在 Kitty 模式下每张都能发图，且重复渲染不重发。
+func TestDiscoverThumbsUseKitty(t *testing.T) {
+	app := newTestApp(t)
+	app.width, app.height = 120, 34
+	app.tab = TabDiscover
+	app.imgProto = imgKitty
+	shotDiscover(app, shotSongs())
+
+	out := app.View()
+	if n := strings.Count(out, "a=T,f=100"); n < 3 {
+		t.Fatalf("推荐页多张歌单缩略图应发出 Kitty 序列，实际 %d 次", n)
+	}
+	if strings.ContainsAny(out, "\x0e\x0f") {
+		t.Fatal("最终帧不应残留哨兵")
+	}
+	if len(app.imgPlaced) < 3 {
+		t.Fatalf("应记录多张图放置: %+v", app.imgPlaced)
+	}
+	again := app.View()
+	if strings.Contains(again, "a=T") {
+		t.Fatalf("画面未变时不应重复发图: %q", again)
+	}
+}
+
+// TestApplyArtOverlayKittyCellBoundResend 校验 WezTerm 这类单元格绑定终端在覆盖行重绘后会补发图像。
+func TestApplyArtOverlayKittyCellBoundResend(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgKitty
+	app.imgCellBound = true
+	app.coverImages["k"] = gradientImage(80, 80)
+
+	frame1 := "a\n" + artSentinel(0) + "bb\nc"
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out1 := app.applyArtOverlay(frame1)
+	if strings.Count(out1, "a=T,f=100") != 1 {
+		t.Fatalf("首帧应发送图像: %q", out1)
+	}
+
+	// 覆盖行内容变化：同一位置也要补发（先删旧 id 再发新 id）。
+	frame2 := "a\n" + artSentinel(0) + "XX\nc"
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out2 := app.applyArtOverlay(frame2)
+	if !strings.Contains(out2, "a=d,d=I,i=1") || strings.Count(out2, "a=T,f=100") != 1 {
+		t.Fatalf("覆盖行重绘后应补发图像: %q", out2)
+	}
+
+	// 行内容没变时不再重发。
+	app.artReqs = []artRequest{{key: "k", cols: 4, rows: 2}}
+	out3 := app.applyArtOverlay(frame2)
+	if strings.Contains(out3, "a=T") {
+		t.Fatalf("内容未变不应补发: %q", out3)
 	}
 }
 

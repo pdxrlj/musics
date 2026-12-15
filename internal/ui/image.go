@@ -41,6 +41,18 @@ func (p imageProtocol) String() string {
 	}
 }
 
+// label 返回帮助面板里展示的中文协议名称。
+func (p imageProtocol) label() string {
+	switch p {
+	case imgKitty:
+		return "Kitty 图形协议（高清）"
+	case imgOff:
+		return "关闭（只用字符封面）"
+	default:
+		return "24 位象限块"
+	}
+}
+
 // detectImageProtocol 只读环境变量，不向终端发任何探测序列（避免和 Bubble Tea 抢 stdin）。
 func detectImageProtocol() imageProtocol {
 	term := strings.ToLower(os.Getenv("TERM"))
@@ -79,7 +91,10 @@ func parseImageMode(mode string) imageProtocol {
 func (a *App) SetImageMode(mode string) {
 	a.imgProto = parseImageMode(mode)
 	// 协议切换后旧的图形放置状态作废。
-	a.imgPlaced = imgPlacement{}
+	a.imgPlaced = map[string]imgPlacement{}
+	a.imgPrevLines = nil
+	a.kittyB64 = nil
+	a.artReqs = a.artReqs[:0]
 }
 
 // ---- 象限块渲染 ----
@@ -330,9 +345,83 @@ func resizeRGBA(img image.Image, w, h int) *image.RGBA {
 
 // ---- Kitty 图形协议 ----
 
-// imgSentinel 是封面块里的零宽占位符：整帧拼好后由 applyArtOverlay 换成真正的
-// Kitty 序列（需要发送时）或空串（已经画在终端上了）。用控制字符保证不占显示宽度。
-const imgSentinel = "\x00IMG\x00"
+// 图像占位哨兵：用 C0 控制字符编码（SO + 数字控制码 + SI），ansi.StringWidth 为 0，
+// 不占显示宽度，也不会被 padStyled/ansi.Truncate 当成普通文字截掉。
+// 整帧拼好后由 applyArtOverlay 去掉，并在帧尾按绝对坐标发送 Kitty 序列。
+const (
+	artSentinelStart = 0x0e // SO
+	artSentinelEnd   = 0x0f // SI
+	artDigitBase     = 0x10 // 0x10..0x19 依次表示数字 0..9
+)
+
+// imgSentinel 是第 0 个图像请求的哨兵，保留给测试与单图场景直接使用。
+var imgSentinel = artSentinel(0)
+
+// artSentinel 返回第 i 个图像请求的占位哨兵。
+func artSentinel(i int) string {
+	if i < 0 {
+		i = 0
+	}
+	var b strings.Builder
+	b.WriteByte(artSentinelStart)
+	for _, d := range itoa(i) {
+		b.WriteByte(byte(artDigitBase + int(d-'0')))
+	}
+	b.WriteByte(artSentinelEnd)
+	return b.String()
+}
+
+// parseArtSentinel 从 line[start] 解析一个哨兵，返回请求序号与结束后的位置。
+func parseArtSentinel(line string, start int) (idx, next int, ok bool) {
+	if start >= len(line) || line[start] != artSentinelStart {
+		return 0, start, false
+	}
+	p := start + 1
+	val := 0
+	digits := 0
+	for p < len(line) && line[p] >= artDigitBase && line[p] <= artDigitBase+9 {
+		val = val*10 + int(line[p]-artDigitBase)
+		digits++
+		p++
+	}
+	if digits == 0 || p >= len(line) || line[p] != artSentinelEnd {
+		return 0, start, false
+	}
+	return val, p + 1, true
+}
+
+// stripArtLine 去掉一行里的所有图像哨兵，并对每个哨兵回调其列坐标、行号与请求序号。
+func stripArtLine(line string, y int, cb func(x, y, reqIdx int)) string {
+	if strings.IndexByte(line, artSentinelStart) < 0 {
+		return line
+	}
+	var out strings.Builder
+	out.Grow(len(line))
+	x := 0
+	pos := 0
+	for pos < len(line) {
+		i := strings.IndexByte(line[pos:], artSentinelStart)
+		if i < 0 {
+			out.WriteString(line[pos:])
+			break
+		}
+		start := pos + i
+		seg := line[pos:start]
+		out.WriteString(seg)
+		x += styledWidth(seg)
+		idx, next, ok := parseArtSentinel(line, start)
+		if !ok {
+			out.WriteByte(artSentinelStart)
+			pos = start + 1
+			continue
+		}
+		if cb != nil {
+			cb(x, y, idx)
+		}
+		pos = next
+	}
+	return out.String()
+}
 
 const kittyChunkSize = 4096
 
@@ -344,11 +433,18 @@ func kittyDeleteSeq(id int) string {
 	return "\x1b_Ga=d,d=I,i=" + itoa(id) + ",q=2\x1b\\"
 }
 
-// kittyTransmitSeq 把图片编码成 PNG 后按 Kitty 协议分块传输并显示在光标处。
-// C=1 不移动光标，q=2 关闭终端回包（避免污染 Bubble Tea 的输入流）。
-func kittyTransmitSeq(id int, img image.Image, cols, rows int) string {
+// kittyEncoded 把图片缩放到 cols×rows 对应的像素尺寸并编码成 PNG base64。
+// 结果按 key+尺寸缓存，WezTerm 这类需要补发图像的终端重发时不用重新编码。
+func (a *App) kittyEncoded(key string, img image.Image, cols, rows int) string {
 	if img == nil || cols < 1 || rows < 1 {
 		return ""
+	}
+	ck := key + "|" + itoa(cols) + "x" + itoa(rows)
+	if a.kittyB64 == nil {
+		a.kittyB64 = map[string]string{}
+	}
+	if s, ok := a.kittyB64[ck]; ok {
+		return s
 	}
 	// 给到每格 12×24 像素的余量，比字符格更细腻；太大反而传输慢。
 	pw, ph := cols*12, rows*24
@@ -367,10 +463,19 @@ func kittyTransmitSeq(id int, img image.Image, cols, rows int) string {
 		return ""
 	}
 	encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
-	if encoded == "" {
+	if len(a.kittyB64) >= 64 {
+		a.kittyB64 = map[string]string{}
+	}
+	a.kittyB64[ck] = encoded
+	return encoded
+}
+
+// kittyTransmitSeq 把已编码的 PNG base64 按 Kitty 协议分块传输并显示在光标处。
+// C=1 不移动光标，q=2 关闭终端回包（避免污染 Bubble Tea 的输入流）。
+func kittyTransmitSeq(id int, encoded string, cols, rows int) string {
+	if encoded == "" || cols < 1 || rows < 1 {
 		return ""
 	}
-
 	var sb strings.Builder
 	control := "a=T,f=100,i=" + itoa(id) + ",c=" + itoa(cols) + ",r=" + itoa(rows) + ",C=1,q=2"
 	for off := 0; off < len(encoded); off += kittyChunkSize {
@@ -397,6 +502,14 @@ func kittyTransmitSeq(id int, img image.Image, cols, rows int) string {
 	return sb.String()
 }
 
+// isCellBoundImages 判断终端是否把 Kitty 图像绑定在单元格上。
+// WezTerm 属于这种实现：单元格被重新写入文字/空格时可能盖住或擦掉图像，
+// 所以覆盖到图像区域的行一旦重绘，需要把图像补发一次。
+func isCellBoundImages() bool {
+	return os.Getenv("WEZTERM_EXECUTABLE") != "" ||
+		strings.EqualFold(os.Getenv("TERM_PROGRAM"), "wezterm")
+}
+
 // ---- 封面块（发光边框 + 高清内容） ----
 
 // artWidthFor 返回高度为 h 行的封面块宽度，使内部像素接近正方形。
@@ -409,10 +522,17 @@ func artWidthFor(h int) int {
 	return w
 }
 
-// artRequest 是本帧正在请求的协议图像位置（逻辑尺寸，不含屏幕坐标）。
+// artRequest 是本帧请求绘制的一张图：key、占用列/行数。
 type artRequest struct {
 	key        string
 	cols, rows int
+}
+
+// requestArt 登记一次图像绘制请求，返回要埋进占位行的哨兵。
+func (a *App) requestArt(key string, cols, rows int) string {
+	idx := len(a.artReqs)
+	a.artReqs = append(a.artReqs, artRequest{key: key, cols: cols, rows: rows})
+	return artSentinel(idx)
 }
 
 // imgPlacement 记录终端上当前已放置的 Kitty 图像，用来判断是否需要重发或删除。
@@ -437,11 +557,22 @@ func (a *App) artBlock(key, sourceID string, w, h int) []string {
 		return cover(sourceID, w, h)
 	}
 	if a.imgProto == imgKitty {
-		// 记录本帧请求，applyArtOverlay 会把占位行换成真正的 Kitty 序列。
-		a.artReq = artRequest{key: key, cols: w - 2, rows: h - 2}
-		return kittyArtFrame(img, w, h)
+		// 登记本帧请求，整帧写完后由 applyArtOverlay 在原位发图。
+		sentinel := a.requestArt(key, w-2, h-2)
+		return kittyArtFrame(img, w, h, sentinel)
 	}
 	return quadrantArtFrame(img, w, h)
+}
+
+// kittyThumb 生成 Kitty 模式下的缩略图占位块：整块留白，左上角埋哨兵。
+func (a *App) kittyThumb(key string, w, h int) []string {
+	sentinel := a.requestArt(key, w, h)
+	lines := make([]string, h)
+	lines[0] = sentinel + spaces(w)
+	for i := 1; i < h; i++ {
+		lines[i] = spaces(w)
+	}
+	return lines
 }
 
 // quadrantArtFrame 用象限块渲染封面内容，外圈是从封面取色的渐变圆角边框。
@@ -462,8 +593,8 @@ func quadrantArtFrame(img image.Image, w, h int) []string {
 }
 
 // kittyArtFrame 生成 Kitty 模式下的占位块：发光边框照画，内部是空格占位，
-// 第一行内嵌零宽哨兵，整帧拼好后替换成传输序列。
-func kittyArtFrame(img image.Image, w, h int) []string {
+// 第一行内嵌零宽哨兵，整帧写完后按坐标在原位发图。
+func kittyArtFrame(img image.Image, w, h int, sentinel string) []string {
 	innerW, innerH := w-2, h-2
 	c1, c2 := frameColors(img)
 	lines := make([]string, 0, h)
@@ -471,7 +602,7 @@ func kittyArtFrame(img image.Image, w, h int) []string {
 	for i := 0; i < innerH; i++ {
 		mid := spaces(innerW)
 		if i == 0 {
-			mid = imgSentinel + spaces(innerW)
+			mid = sentinel + spaces(innerW)
 		}
 		lines = append(lines, frameEdge(c1, c2, i, innerH, "│")+mid+frameEdge(c1, c2, i, innerH, "│"))
 	}
@@ -570,65 +701,116 @@ func frameEdge(c1, c2 rgb, row, rows int, ch string) string {
 }
 
 // applyArtOverlay 在整帧拼好后处理封面占位符：
-//   - Kitty：需要新画或换了位置/尺寸时把哨兵换成传输序列，旧图先按 id 删除；
-//     不再显示封面时在帧首插入删除序列。
-//   - 其它协议：哨兵直接抹掉。
+//   - 非 Kitty：哨兵直接抹掉，不输出任何图形序列。
+//   - Kitty：先去掉全部哨兵，再把「整帧文本写完之后」要执行的发图/删图序列
+//     用保存/恢复光标包起来附在帧尾（按绝对坐标定位），避免后续文字盖住图像。
 func (a *App) applyArtOverlay(frame string) string {
-	if !strings.Contains(frame, imgSentinel) && a.imgPlaced.key == "" {
-		if a.imgProto != imgKitty {
-			return frame
-		}
-		return frame
-	}
+	reqs := a.artReqs
+	a.artReqs = a.artReqs[:0]
+
 	if a.imgProto != imgKitty {
-		a.artReq = artRequest{}
-		return strings.ReplaceAll(frame, imgSentinel, "")
+		lines := strings.Split(frame, "\n")
+		for i, line := range lines {
+			lines[i] = stripArtLine(line, i, nil)
+		}
+		return strings.Join(lines, "\n")
 	}
 
-	wanted := imgPlacement{}
-	if a.artReq.key != "" {
-		// 在带哨兵的原始帧里定位它所在的屏幕坐标（行号与显示列）。
-		lines := strings.Split(frame, "\n")
-		for y, line := range lines {
-			if idx := strings.Index(line, imgSentinel); idx >= 0 {
-				wanted = imgPlacement{
-					key:  a.artReq.key,
-					x:    styledWidth(line[:idx]),
-					y:    y,
-					cols: a.artReq.cols,
-					rows: a.artReq.rows,
+	type wanted struct {
+		slot       string
+		key        string
+		x, y       int
+		cols, rows int
+	}
+	var list []wanted
+	seen := map[string]int{}
+	lines := strings.Split(frame, "\n")
+	for y, line := range lines {
+		lines[y] = stripArtLine(line, y, func(x, yy, reqIdx int) {
+			if reqIdx < 0 || reqIdx >= len(reqs) {
+				return
+			}
+			r := reqs[reqIdx]
+			if r.key == "" || r.cols < 1 || r.rows < 1 {
+				return
+			}
+			slot := r.key + "|" + itoa(r.cols) + "x" + itoa(r.rows)
+			if n := seen[slot]; n > 0 {
+				slot += "#" + itoa(n)
+			}
+			seen[slot]++
+			list = append(list, wanted{slot: slot, key: r.key, x: x, y: yy, cols: r.cols, rows: r.rows})
+		})
+	}
+	frame = strings.Join(lines, "\n")
+
+	prev := a.imgPrevLines
+	a.imgPrevLines = append([]string(nil), lines...)
+
+	if a.imgPlaced == nil {
+		a.imgPlaced = map[string]imgPlacement{}
+	}
+	next := make(map[string]imgPlacement, len(list))
+	var deletes, sends []string
+	for _, w := range list {
+		old, ok := a.imgPlaced[w.slot]
+		// WezTerm 等把图像绑在单元格上的终端：覆盖到图像的行一旦重绘，
+		// 图像可能被盖住或擦掉，需要补发一次。
+		dirty := false
+		if a.imgCellBound && len(prev) > 0 {
+			for r := w.y; r < w.y+w.rows; r++ {
+				cur, oldLine := "", ""
+				if r >= 0 && r < len(lines) {
+					cur = lines[r]
 				}
-				break
+				if r >= 0 && r < len(prev) {
+					oldLine = prev[r]
+				}
+				if cur != oldLine {
+					dirty = true
+					break
+				}
 			}
 		}
-	}
-	req := a.artReq
-	a.artReq = artRequest{}
-
-	placed := a.imgPlaced
-	same := wanted.key != "" && placed.key == wanted.key &&
-		placed.x == wanted.x && placed.y == wanted.y &&
-		placed.cols == wanted.cols && placed.rows == wanted.rows
-	if wanted.key == "" || same {
-		if wanted.key == "" && placed.key != "" {
-			a.imgPlaced = imgPlacement{}
-			return kittyDeleteSeq(placed.id) + strings.ReplaceAll(frame, imgSentinel, "")
+		if ok && !dirty && old.key == w.key && old.x == w.x && old.y == w.y && old.cols == w.cols && old.rows == w.rows {
+			next[w.slot] = old
+			continue
 		}
-		return strings.ReplaceAll(frame, imgSentinel, "")
+		if ok {
+			deletes = append(deletes, kittyDeleteSeq(old.id))
+		}
+		img := a.coverImages[w.key]
+		if img == nil {
+			continue
+		}
+		encoded := a.kittyEncoded(w.key, img, w.cols, w.rows)
+		if encoded == "" {
+			continue
+		}
+		id := a.imgNextID + 1
+		a.imgNextID = id
+		next[w.slot] = imgPlacement{key: w.key, id: id, x: w.x, y: w.y, cols: w.cols, rows: w.rows}
+		pos := "\x1b[" + itoa(w.y+1) + ";" + itoa(w.x+1) + "H"
+		sends = append(sends, pos+kittyTransmitSeq(id, encoded, w.cols, w.rows))
 	}
-
-	img := a.coverImages[wanted.key]
-	if img == nil {
-		return strings.ReplaceAll(frame, imgSentinel, "")
+	// 不再显示的图按 id 删除。
+	for slot, old := range a.imgPlaced {
+		if _, ok := next[slot]; !ok {
+			deletes = append(deletes, kittyDeleteSeq(old.id))
+		}
 	}
-	id := a.imgNextID + 1
-	a.imgNextID = id
-	seq := ""
-	if placed.key != "" {
-		seq += kittyDeleteSeq(placed.id)
+	a.imgPlaced = next
+	if len(deletes) == 0 && len(sends) == 0 {
+		return frame
 	}
-	seq += kittyTransmitSeq(id, img, req.cols, req.rows)
-	wanted.id = id
-	a.imgPlaced = wanted
-	return strings.Replace(frame, imgSentinel, seq, 1)
+	var ctl strings.Builder
+	ctl.WriteString("\x1b7") // 保存光标
+	for _, d := range deletes {
+		ctl.WriteString(d)
+	}
+	for _, s := range sends {
+		ctl.WriteString(s)
+	}
+	ctl.WriteString("\x1b8") // 恢复光标
+	return frame + ctl.String()
 }

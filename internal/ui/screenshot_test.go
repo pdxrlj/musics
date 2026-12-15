@@ -58,7 +58,7 @@ type shotScene struct {
 // shotRender 按 View 的拼装顺序渲染整屏，状态由场景直接注入。
 func shotRender(app *App, w, h int) string {
 	app.width, app.height = w, h
-	app.artReq = artRequest{}
+	app.artReqs = app.artReqs[:0]
 	out := lipgloss.JoinVertical(lipgloss.Left,
 		app.viewMainArea(),
 		app.viewPlayerBar(),
