@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -1258,5 +1259,29 @@ func TestUnfavoriteKeepsListInPlace(t *testing.T) {
 	}
 	if app.favs.list.cursor != 0 {
 		t.Fatalf("光标应落在剩下的那一行，实际 %d", app.favs.list.cursor)
+	}
+}
+
+// TestSidebarNavIconsAlign 校验侧边栏各导航项的宽度一致，图标与标题落在同一列，
+// 且选中态与未选中态的图标字形相同（只换颜色，不加粗）。
+func TestSidebarNavIconsAlign(t *testing.T) {
+	app := newTestApp(t)
+	const w = 20
+	for active := range tabTitles {
+		app.tab = Tab(active)
+		for i := range tabTitles {
+			line := app.sidebarNavLine(i, w)
+			if got := styledWidth(line); got != w {
+				t.Fatalf("tab %d (active %d) 行宽 = %d, 期望 %d", i, active, got, w)
+			}
+			plain := ansi.Strip(line)
+			want := " " + tabIcons[i] + "  " + tabTitles[i]
+			if i == active {
+				want = "▌" + tabIcons[i] + "  " + tabTitles[i]
+			}
+			if !strings.HasPrefix(plain, want) {
+				t.Fatalf("tab %d (active %d) 前缀 = %q, 期望 %q", i, active, plain, want)
+			}
+		}
 	}
 }

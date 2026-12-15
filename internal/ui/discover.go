@@ -123,7 +123,7 @@ func (a *App) viewDiscover(w, h int) string {
 	leftW, midW, rightW, wide := a.discoverCols(w)
 	ox, _ := a.mainOrigin()
 
-	left := panelLines("✦ 分类", "", a.renderDiscoverCats(ox+1, leftW-2, body-2), leftW, body, a.discover.focus == 0)
+	left := panelLines(iconDiscover+" 分类", "", a.renderDiscoverCats(ox+1, leftW-2, body-2), leftW, body, a.discover.focus == 0)
 	var right []string
 	if wide {
 		mid := panelLines("♪ 歌单", strconv.Itoa(len(a.discover.playlists))+" 个",
@@ -230,7 +230,7 @@ func (a *App) renderDiscoverCats(x0, innerW, bodyH int) []string {
 func renderCatRow(cat model.PlaylistCategory, width int, selected, focused bool) string {
 	label := cat.Name
 	if cat.Extra["virtual"] == "1" {
-		label = "✦ " + label
+		label = iconDiscover + " " + label
 	}
 	if selected {
 		innerW := width - 1

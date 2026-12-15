@@ -151,7 +151,7 @@ func (a *App) viewRank(w, h int) string {
 	rightW := w - leftW
 	leftBody := a.renderRankListBody(leftW-2, body-2)
 	rightBody := a.renderRankSongsBody(rightW-2, body-2)
-	left := panelLines("♛ 榜单", strconv.Itoa(len(a.rank.lists))+" 个", leftBody, leftW, body, a.rank.focus == 0)
+	left := panelLines(iconRank+" 榜单", strconv.Itoa(len(a.rank.lists))+" 个", leftBody, leftW, body, a.rank.focus == 0)
 	right := panelLines("♪ "+a.rankChartTitle(), strconv.Itoa(a.rank.songs.Len())+" 首", rightBody, rightW, body, a.rank.focus == 1)
 	for i := 0; i < body; i++ {
 		lines = append(lines, left[i]+right[i])
@@ -270,7 +270,7 @@ func renderRankItemRow(tl model.TopList, width int, selected, focused bool) stri
 	nameW := maxInt(width-2-metaW, 6)
 	name := tl.Name
 	if tl.ID == hotListID {
-		name = "✦ " + name
+		name = iconDiscover + " " + name
 	}
 
 	if selected {

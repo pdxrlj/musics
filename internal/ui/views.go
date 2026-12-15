@@ -159,7 +159,16 @@ func joinColumns(left []string, leftW int, right []string) []string {
 
 // ---- 侧边栏 ----
 
-var tabIcons = []string{"✦", "⌕", "♛", "◷", "♥"}
+// 图标统一取自几何/符号字形，且都为单宽，视觉尺寸接近，避免不同字形大小参差。
+var (
+	iconDiscover = "◆"
+	iconSearch   = "⌕"
+	iconRank     = "★"
+	iconHistory  = "◷"
+	iconFav      = "♥"
+)
+
+var tabIcons = []string{iconDiscover, iconSearch, iconRank, iconHistory, iconFav}
 
 func (a *App) viewSidebar(w, h int) []string {
 	lines := make([]string, 0, h)
@@ -192,11 +201,13 @@ func (a *App) viewSidebar(w, h int) []string {
 
 func (a *App) sidebarNavLine(i, w int) string {
 	icon, title := tabIcons[i], tabTitles[i]
+	nameW := maxInt(w-5, 4)
 	if Tab(i) == a.tab {
-		label := " " + icon + "  " + title
-		return styleAccent.Render("▌") + styleSelected.Render(padRight(label, w-2)) + " "
+		// 图标单独渲染且不加粗，与未选中态保持同样的笔画粗细；内容列与未选中态对齐。
+		iconCell := styleSelIcon.Render(icon)
+		label := styleSelected.Render(padRight("  "+title, w-3))
+		return styleAccent.Render("▌") + iconCell + label + " "
 	}
-	nameW := maxInt(w-6, 4)
 	return " " + styleFaint.Render(icon) + "  " + styleMuted.Render(padRight(title, nameW)) + " "
 }
 
@@ -368,7 +379,7 @@ func (a *App) viewSearch(w, h int) string {
 	if gap := (w - 2) - styledWidth(inputLine) - styledWidth(hint) - 1; gap >= 1 {
 		inputLine += spaces(gap) + hint
 	}
-	lines = append(lines, panelLines("⌕ 搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
+	lines = append(lines, panelLines(iconSearch+" 搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
 
 	// 结果面板
 	panelH := body - 3
@@ -528,10 +539,10 @@ func (a *App) searchPlaceholder() string {
 // ---- 历史 / 收藏页 ----
 
 func (a *App) viewLibrary(w, h int, pane *libraryPane) string {
-	title, placeholder, gem := "播放历史", "还没有播放记录，去 搜索 或 排行 里挑一首吧", "◷"
+	title, placeholder, gem := "播放历史", "还没有播放记录，去 搜索 或 排行 里挑一首吧", iconHistory
 	hint := "d 删除 · c 清空 · enter 播放 · i 详情 · A 全部播放"
 	if pane.kind == kindFavorites {
-		title, placeholder, gem = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏", "♥"
+		title, placeholder, gem = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏", iconFav
 		hint = "d 取消收藏 · enter 播放 · i 详情 · A 全部播放"
 	}
 	lines := []string{a.viewPageHeader(title, strconv.Itoa(pane.list.Len())+" 首", styleFaint.Render(hint)+"  ", w)}

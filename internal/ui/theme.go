@@ -45,6 +45,8 @@ var (
 	styleTabOn    = lipgloss.NewStyle().Bold(true).Foreground(colorOnAccent).Background(colorAccent).Padding(0, 1)
 	styleTabOff   = lipgloss.NewStyle().Foreground(colorMuted).Padding(0, 1)
 	styleSelected = lipgloss.NewStyle().Background(colorSelect).Foreground(colorSelText).Bold(true)
+	// styleSelIcon 用于选中行里的图标：沿用选中底色与强调色，但不加粗，避免图标比未选中时更粗更大。
+	styleSelIcon  = lipgloss.NewStyle().Background(colorSelect).Foreground(colorAccent)
 	stylePlaying  = lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
 	styleMuted    = lipgloss.NewStyle().Foreground(colorMuted)
 	styleFaint    = lipgloss.NewStyle().Foreground(colorFaint)
