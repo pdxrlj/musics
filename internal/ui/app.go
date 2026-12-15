@@ -84,10 +84,12 @@ type App struct {
 	tabStack     []Tab             // 标签页来路，供 esc 回退
 	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
 	coverSongKey string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
+	timeNow      func() time.Time  // 可注入的时钟，测试用；为 nil 时用 time.Now
 	repeatKey    string            // 上一次被处理的列表移动键
-	repeatLast   time.Time         // 上一次同键事件的时间（含被限速丢弃的连发）
-	repeatAccept time.Time         // 上一次被接受的列表移动键的时间
-	repeatHold   bool              // 当前是否处于按住连发状态
+	repeatLast   time.Time         // 上一次同键按键事件的时间（含被丢弃的连发）
+	wheelKey     string            // 上一次被处理的滚轮方向
+	wheelLast    time.Time         // 上一次同方向滚轮事件的时间
+	wheelAccept  time.Time         // 上一次被接受的滚轮事件的时间
 	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
@@ -302,38 +304,60 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	return a, next()
 }
 
-// 按住列表移动键时的连发限速：
-// 系统按住连发通常 30ms 一次，按住 1 秒就会从榜单中间直接滑到底部。
-// 这里把「同键事件间隔很短」识别为按住连发，连发期间每 240ms 才生效一次（约 4 行/秒）；
-// 人手快速连按（间隔通常大于 80ms）不受影响，按一下仍然走一行。
+// 列表移动键按住时的连发处理：
+// 终端会把系统按住产生的自动连发（约 30ms 一次）逐个转发成按键事件，
+// 如果全部生效，按住 1 秒就会从榜单中间直接滑过十几个榜单。
+// 这里把「同键且间隔很短」的事件识别为按住连发并直接丢弃：按住方向键只走一步，
+// 不会一路滑到底；人手两次按键的间隔通常大于 100ms，不受影响。
+const keyRepeatDropGap = 100 * time.Millisecond
+
+// 鼠标滚轮快速滚动时事件间隔可能只有几十毫秒，按住期间每 keyWheelEvery 生效一次（约 3~4 次/秒）。
 const (
-	keyRepeatBurstGap  = 55 * time.Millisecond
-	keyRepeatHoldEvery = 240 * time.Millisecond
+	keyWheelBurstGap = 100 * time.Millisecond
+	keyWheelEvery    = 260 * time.Millisecond
 )
 
-// isRepeatThrottled 判断这次按键是否属于按住连发且还没到下一次生效时间。
-func (a *App) isRepeatThrottled(key string) bool {
+// nowTime 返回当前时间；测试可以通过 a.timeNow 注入时钟。
+func (a *App) nowTime() time.Time {
+	if a.timeNow != nil {
+		return a.timeNow()
+	}
+	return time.Now()
+}
+
+// isListRepeatDropped 判断这次列表移动键是否属于按住产生的自动连发，需要丢弃。
+func (a *App) isListRepeatDropped(key string) bool {
 	switch key {
-	case "up", "down", "j", "k", "pgup", "pgdown", "wheelup", "wheeldown":
+	case "up", "down", "j", "k", "pgup", "pgdown":
 	default:
 		return false
 	}
-	now := time.Now()
+	now := a.nowTime()
 	if key != a.repeatKey {
 		a.repeatKey = key
-		a.repeatHold = false
 		a.repeatLast = now
-		a.repeatAccept = now
 		return false
 	}
 	gap := now.Sub(a.repeatLast)
 	a.repeatLast = now
-	// 间隔很短说明是按住产生的自动连发；间隔较长则视为一次新的独立按键。
-	a.repeatHold = gap < keyRepeatBurstGap
-	if a.repeatHold && now.Sub(a.repeatAccept) < keyRepeatHoldEvery {
+	return gap < keyRepeatDropGap
+}
+
+// isWheelRepeatThrottled 判断这次滚轮事件是否属于快速连续滚动且还没到下一次生效时间。
+func (a *App) isWheelRepeatThrottled(key string) bool {
+	now := a.nowTime()
+	if key != a.wheelKey {
+		a.wheelKey = key
+		a.wheelLast = now
+		a.wheelAccept = now
+		return false
+	}
+	gap := now.Sub(a.wheelLast)
+	a.wheelLast = now
+	if gap < keyWheelBurstGap && now.Sub(a.wheelAccept) < keyWheelEvery {
 		return true
 	}
-	a.repeatAccept = now
+	a.wheelAccept = now
 	return false
 }
 
@@ -347,7 +371,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return a, tea.Quit
 	}
-	if a.isRepeatThrottled(key) {
+	if a.isListRepeatDropped(key) {
 		return a, nil
 	}
 	if a.picker.open {

@@ -1466,39 +1466,86 @@ func TestJumpKeysLoadSelectedChart(t *testing.T) {
 	}
 }
 
-// TestListKeyRepeatThrottled 校验按住方向键的自动连发会被限速，而人手快速连按不受影响。
-func TestListKeyRepeatThrottled(t *testing.T) {
+// TestListKeyRepeatDropped 校验按住方向键产生的自动连发会被丢弃（按住只走一步，
+// 不会一路滑过多个榜单），而人手快速连按不受影响。
+func TestListKeyRepeatDropped(t *testing.T) {
 	app := newTestApp(t)
 	songs := loadSample(app)
 	app.tab = TabHistory
-	// 用双倍歌曲保证列表足够长，能区分 1/2/3/4 行的移动。
+	// 用多份歌曲保证列表足够长，能区分多次移动。
 	app.history.list.Set(append(append([]catalog.Song{}, songs...), songs...))
 
+	now := time.Unix(1000, 0)
+	app.timeNow = func() time.Time { return now }
+
 	down := tea.KeyMsg{Type: tea.KeyDown}
+	// 第一次按下：立即下移一行。
 	app.Update(down)
 	if got := app.history.list.cursor; got != 1 {
 		t.Fatalf("第一次按 ↓ 应下移一行，实际 %d", got)
 	}
-	// 紧跟着的第二次（间隔远小于 80ms）视为按住连发，240ms 内应被限速丢弃。
-	app.Update(down)
-	if got := app.history.list.cursor; got != 1 {
-		t.Fatalf("按住连发应被限速丢弃，实际 cursor=%d", got)
+	// 模拟系统自动连发：每 30ms 一次，持续约 1 秒，全部应被丢弃，按住只走一步。
+	for i := 0; i < 30; i++ {
+		now = now.Add(30 * time.Millisecond)
+		app.Update(down)
 	}
-	// 人手快速连按（间隔 70ms，大于连发判定阈值 55ms）不应被限速。
-	time.Sleep(70 * time.Millisecond)
+	if got := app.history.list.cursor; got != 1 {
+		t.Fatalf("按住连发应被丢弃，按住 1 秒后仍应停在第 1 行，实际 %d", got)
+	}
+	// 松手后再次按下（间隔 150ms）：应正常下移一行。
+	now = now.Add(150 * time.Millisecond)
 	app.Update(down)
 	if got := app.history.list.cursor; got != 2 {
-		t.Fatalf("人手快速连按应生效，实际 cursor=%d", got)
+		t.Fatalf("松手后再次按 ↓ 应下移一行，实际 %d", got)
 	}
-	// 等待超过按住连发间隔后再按住，仍应只生效一次。
-	time.Sleep(keyRepeatHoldEvery + 20*time.Millisecond)
-	app.Update(down)
-	if got := app.history.list.cursor; got != 3 {
-		t.Fatalf("等待后再次按 ↓ 应下移一行，实际 cursor=%d", got)
+	// 人手快速连按（间隔 120ms）：每次都应生效，不能丢按。
+	for want := 3; want <= 5; want++ {
+		now = now.Add(120 * time.Millisecond)
+		app.Update(down)
+		if got := app.history.list.cursor; got != want {
+			t.Fatalf("人手快速连按应生效，期望第 %d 行，实际 %d", want, got)
+		}
 	}
-	app.Update(down)
+	// 切换方向键不是同键连发，应立即生效。
+	now = now.Add(20 * time.Millisecond)
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := app.history.list.cursor; got != 4 {
+		t.Fatalf("切换方向键应生效，期望第 4 行，实际 %d", got)
+	}
+}
+
+// TestWheelRepeatThrottled 校验滚轮快速连续滚动会被限速，而正常单次滚动不受影响。
+func TestWheelRepeatThrottled(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	app.tab = TabHistory
+	var many []catalog.Song
+	for i := 0; i < 4; i++ {
+		many = append(many, songs...)
+	}
+	app.history.list.Set(many)
+
+	now := time.Unix(2000, 0)
+	app.timeNow = func() time.Time { return now }
+
+	wheelDown := tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown}
+	app.handleMouse(wheelDown)
 	if got := app.history.list.cursor; got != 3 {
-		t.Fatalf("连续连发应被限速，实际 cursor=%d", got)
+		t.Fatalf("滚轮下滚一次应下移 3 行，实际 %d", got)
+	}
+	// 30ms 一次的连续滚动应被限速丢弃。
+	for i := 0; i < 5; i++ {
+		now = now.Add(30 * time.Millisecond)
+		app.handleMouse(wheelDown)
+	}
+	if got := app.history.list.cursor; got != 3 {
+		t.Fatalf("滚轮连发应被限速，实际 %d", got)
+	}
+	// 超过限速间隔后再滚动应生效。
+	now = now.Add(keyWheelEvery)
+	app.handleMouse(wheelDown)
+	if got := app.history.list.cursor; got != 6 {
+		t.Fatalf("间隔足够后滚轮应生效，期望第 6 行，实际 %d", got)
 	}
 }
 
