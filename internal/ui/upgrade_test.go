@@ -444,6 +444,20 @@ func TestSpaceTogglesPlaybackOnAllPages(t *testing.T) {
 	}
 }
 
+// TestSidebarNowPlayingHidesSource 校验侧栏「正在播放」卡片只显示歌名与歌手，不再显示来源标签。
+func TestSidebarNowPlayingHidesSource(t *testing.T) {
+	app := newTestApp(t)
+	song := sampleSongs()[0] // 来源：酷狗
+	app.player = &fakePlayer{status: media.Status{Song: &song, State: media.StatePlaying}}
+	out := strings.Join(app.sidebarBottom(22), "\n")
+	if !strings.Contains(out, "晴天") || !strings.Contains(out, "周杰伦") {
+		t.Fatalf("侧栏应显示歌名与歌手: %q", out)
+	}
+	if strings.Contains(out, "酷狗") {
+		t.Fatalf("侧栏正在播放卡片不应显示来源标签: %q", out)
+	}
+}
+
 // TestDetailFavoriteToggle 校验详情页里收藏后界面状态同步。
 func TestDetailFavoriteToggle(t *testing.T) {
 	app := newTestApp(t)

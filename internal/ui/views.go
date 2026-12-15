@@ -230,7 +230,6 @@ func (a *App) sidebarBottom(w int) []string {
 		info := []string{
 			styleBold.Render(truncate(song.Title(), infoW)),
 			styleMuted.Render(truncate(song.Singer(), infoW)),
-			sourceTag(song.SourceID, song.Badge(), minInt(infoW, 8)),
 		}
 		for _, row := range joinCover(info, art, 1) {
 			lines = append(lines, padStyled(" "+row, w))
