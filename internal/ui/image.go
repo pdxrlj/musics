@@ -591,6 +591,9 @@ func (a *App) artBlock(key, sourceID string, w, h int) []string {
 	}
 	img := a.coverImages[key]
 	if a.coverOff || img == nil || a.imgProto == imgOff {
+		if img == nil {
+			a.noteCoverWant(key)
+		}
 		return cover(sourceID, w, h)
 	}
 	if a.overlayArt() {

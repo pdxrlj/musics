@@ -25,6 +25,7 @@ func (a *App) View() string {
 	a.discoverGeom = discoverGeom{}
 	a.rankGeom = rankGeom{}
 	a.artReqs = a.artReqs[:0]
+	a.visibleCovers = a.visibleCovers[:0]
 
 	out := lipgloss.JoinVertical(lipgloss.Left,
 		a.viewMainArea(),

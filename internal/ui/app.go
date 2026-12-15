@@ -57,41 +57,46 @@ type App struct {
 	picker   sourcePicker
 	now      nowPane
 
-	favorites    map[string]bool
-	lyricsCache  map[string]string
-	coverImages  map[string]image.Image // 已解码的专辑封面
-	coverLines   map[string][]string    // 渲染好的封面字符画，键含尺寸
-	coverTried   map[string]bool        // 已尝试过取图，失败的不要重复请求
-	coverDir     string                 // 封面磁盘缓存目录
-	coverOff     bool                   // 关掉真实封面，只用按来源生成的字符封面
-	needRankHint bool
-	mouse        mouseState
-	anim         int
-	nowBar       barHit // 播放页进度条的屏幕位置，每帧重新登记
-	bottomBar    barHit // 底部播放条进度行的屏幕位置
-	discoverGeom discoverGeom
-	rankGeom     rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
-	artReqs      []artRequest
-	imgProto     imageProtocol           // 终端封面图渲染协议
-	imgCellBound bool                    // 终端是否把 Kitty 图像绑在单元格上（如 WezTerm），重绘覆盖行后需补发
-	imgPlaced    map[string]imgPlacement // Kitty / iTerm2 模式下当前已画在终端上的图（按槽位记录）
-	imgPrevLines []string                // 上一帧去掉哨兵后的行内容，用于判断图像是否被重绘覆盖
-	imgNextID    int
-	artMu        sync.Mutex        // 保护 imgPlaced / imgPrevLines / artPending（渲染 goroutine 与 View 共享）
-	artPending   *artCommit        // 本帧待提交的放置状态，真正写出终端时才生效
-	artNonce     int               // 每次发图递增，保证帧尾控制序列与上一帧不同（见 applyArtOverlay）
-	kittyB64     map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
-	drag         *dragState        // 正在拖动进度条时的会话状态
-	tabStack     []Tab             // 标签页来路，供 esc 回退
-	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
-	coverSongKey string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
-	timeNow      func() time.Time  // 可注入的时钟，测试用；为 nil 时用 time.Now
-	repeatKey    string            // 上一次被处理的列表移动键
-	repeatLast   time.Time         // 上一次同键按键事件的时间（含被丢弃的连发）
-	wheelKey     string            // 上一次被处理的滚轮方向
-	wheelLast    time.Time         // 上一次同方向滚轮事件的时间
-	wheelAccept  time.Time         // 上一次被接受的滚轮事件的时间
-	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
+	favorites     map[string]bool
+	lyricsCache   map[string]string
+	coverImages   map[string]image.Image // 已解码的专辑封面
+	coverLines    map[string][]string    // 渲染好的封面字符画，键含尺寸
+	coverTried    map[string]bool        // 正在请求中的封面键，避免重复请求
+	coverFailAt   map[string]time.Time   // 封面下载失败的时间，过一阵子再重试
+	coverURLs     map[string]string      // 封面键到地址的映射，屏幕上的封面缺图时按它补拉
+	coverUse      map[string]int64       // 封面最近一次被使用（显示或写入）的顺序，用于淘汰
+	coverClock    int64
+	visibleCovers []coverWant // 本帧屏幕上正在显示的封面槽位，tick 时补拉缺图
+	coverDir      string      // 封面磁盘缓存目录
+	coverOff      bool        // 关掉真实封面，只用按来源生成的字符封面
+	needRankHint  bool
+	mouse         mouseState
+	anim          int
+	nowBar        barHit // 播放页进度条的屏幕位置，每帧重新登记
+	bottomBar     barHit // 底部播放条进度行的屏幕位置
+	discoverGeom  discoverGeom
+	rankGeom      rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
+	artReqs       []artRequest
+	imgProto      imageProtocol           // 终端封面图渲染协议
+	imgCellBound  bool                    // 终端是否把 Kitty 图像绑在单元格上（如 WezTerm），重绘覆盖行后需补发
+	imgPlaced     map[string]imgPlacement // Kitty / iTerm2 模式下当前已画在终端上的图（按槽位记录）
+	imgPrevLines  []string                // 上一帧去掉哨兵后的行内容，用于判断图像是否被重绘覆盖
+	imgNextID     int
+	artMu         sync.Mutex        // 保护 imgPlaced / imgPrevLines / artPending（渲染 goroutine 与 View 共享）
+	artPending    *artCommit        // 本帧待提交的放置状态，真正写出终端时才生效
+	artNonce      int               // 每次发图递增，保证帧尾控制序列与上一帧不同（见 applyArtOverlay）
+	kittyB64      map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
+	drag          *dragState        // 正在拖动进度条时的会话状态
+	tabStack      []Tab             // 标签页来路，供 esc 回退
+	navFocus      bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
+	coverSongKey  string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
+	timeNow       func() time.Time  // 可注入的时钟，测试用；为 nil 时用 time.Now
+	repeatKey     string            // 上一次被处理的列表移动键
+	repeatLast    time.Time         // 上一次同键按键事件的时间（含被丢弃的连发）
+	wheelKey      string            // 上一次被处理的滚轮方向
+	wheelLast     time.Time         // 上一次同方向滚轮事件的时间
+	wheelAccept   time.Time         // 上一次被接受的滚轮事件的时间
+	escAt         time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
 	noticeAt   time.Time
@@ -156,6 +161,9 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 		coverImages:     map[string]image.Image{},
 		coverLines:      map[string][]string{},
 		coverTried:      map[string]bool{},
+		coverFailAt:     map[string]time.Time{},
+		coverURLs:       map[string]string{},
+		coverUse:        map[string]int64{},
 		coverDir:        coverCacheDir(st),
 		needRankHint:    needRankHint,
 		imgProto:        detectImageProtocol(),
@@ -228,13 +236,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case favoriteToggledMsg:
 		return a.onFavoriteToggled(msg)
 	case coverMsg:
+		// 请求结束，清掉在途标记；失败时记下时间，稍后由 tick 对仍在屏幕上的封面重试。
+		delete(a.coverTried, msg.key)
 		if msg.img != nil {
-			// 图片缓存超过上限时整体清空（磁盘缓存不受影响）。
-			if len(a.coverImages) >= coverImageLimit {
-				a.coverImages = map[string]image.Image{}
-				a.coverLines = map[string][]string{}
-			}
-			a.coverImages[msg.key] = msg.img
+			delete(a.coverFailAt, msg.key)
+			a.putCoverImage(msg.key, msg.img)
+		} else if a.coverFailAt != nil {
+			a.coverFailAt[msg.key] = a.nowTime()
 		}
 		return a, nil
 	case opDoneMsg:
@@ -262,7 +270,8 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	// 播放页的歌词也跟着进度走。
 	a.syncDetailFollow(st)
 	// 当前播放歌曲变化（含自动换源）时拉取封面，侧边栏「正在播放」缩略图才能显示真实封面。
-	coverCmd := a.syncPlayingCover(st)
+	// 另外补拉屏幕上缺图的封面（滚动出来的歌单卡片、被淘汰或上次下载失败的封面）。
+	coverCmd := tea.Batch(a.syncPlayingCover(st), a.ensureVisibleCoversCmd())
 	// 播放页/详情页开着时提高帧率，粒子才顺得起来；其余页面保持 250ms。
 	next := func() tea.Cmd {
 		d := 250 * time.Millisecond
@@ -817,7 +826,8 @@ func (a *App) syncPlayingCover(st media.Status) tea.Cmd {
 	}
 	key := st.Song.Key()
 	if key == a.coverSongKey {
-		return nil
+		// 封面可能因缓存淘汰或上次下载失败而缺失，这里顺带补拉（loadCoverCmd 自带节流）。
+		return a.loadCoverCmd(*st.Song)
 	}
 	a.coverSongKey = key
 	return a.loadCoverCmd(*st.Song)

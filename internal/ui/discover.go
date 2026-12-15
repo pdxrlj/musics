@@ -561,6 +561,10 @@ func (a *App) onDiscoverPlaylists(msg discoverPlaylistsMsg) (tea.Model, tea.Cmd)
 	if len(msg.playlists) == 0 {
 		return a, nil
 	}
+	// 先记下全部歌单的封面地址：预取只拉前几张，其余等滚动到可见时由 tick 补拉。
+	for _, pl := range msg.playlists {
+		a.rememberCoverURL(playlistCoverKey(pl), strings.TrimSpace(pl.Cover))
+	}
 	return a, tea.Batch(a.loadDiscoverSongsCmd(msg.playlists[0]), a.prefetchPlaylistCoversCmd(msg.playlists))
 }
 

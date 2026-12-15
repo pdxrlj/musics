@@ -25,9 +25,17 @@ import (
 const (
 	coverMaxBytes   = 12 << 20 // 封面图最大 12MB，超过就放弃
 	coverTimeout    = 12 * time.Second
-	coverCacheSize  = 64 // 渲染结果缓存条数，超出就整体丢弃
-	coverImageLimit = 24 // 同时保留在内存里的封面图数量
+	coverCacheSize  = 64               // 渲染结果缓存条数，超出就整体丢弃
+	coverImageLimit = 64               // 同时保留在内存里的封面图数量，超出按最久未用淘汰
+	coverMaxSide    = 384              // 解码后缩到的最大边长：封面最大显示约 288px，够用且省内存
+	coverRetryGap   = 20 * time.Second // 下载失败后再次尝试的间隔（只对仍在屏幕上的封面重试）
 )
+
+// coverWant 是当前屏幕上一张待显示的封面：地址与缓存键。
+type coverWant struct {
+	url string
+	key string
+}
 
 // SetCoverArt 控制是否上网取真实专辑封面，关掉后只用按来源生成的字符封面。
 func (a *App) SetCoverArt(enabled bool) {
@@ -37,6 +45,8 @@ func (a *App) SetCoverArt(enabled bool) {
 	}
 	a.coverImages = map[string]image.Image{}
 	a.coverLines = map[string][]string{}
+	a.coverTried = map[string]bool{}
+	a.coverFailAt = map[string]time.Time{}
 }
 
 // coverMsg 是异步取回封面图的结果，失败时静默退回字符封面。
@@ -45,35 +55,132 @@ type coverMsg struct {
 	img image.Image
 }
 
-// loadCoverCmd 异步下载并解码封面图，同一首歌只发一次请求。
+// coverLoadable 判断某个键现在是否该发起封面请求：
+// 已加载、正在请求中、或刚失败还在冷却期都跳过。
+func (a *App) coverLoadable(key string) bool {
+	if key == "" || a.coverImages[key] != nil || a.coverTried[key] {
+		return false
+	}
+	if at, ok := a.coverFailAt[key]; ok && a.nowTime().Sub(at) < coverRetryGap {
+		return false
+	}
+	return true
+}
+
+// rememberCoverURL 记下封面键对应的地址，供屏幕上的封面缺图时补拉。
+func (a *App) rememberCoverURL(key, url string) {
+	if key == "" || url == "" {
+		return
+	}
+	if a.coverURLs == nil {
+		a.coverURLs = map[string]string{}
+	}
+	a.coverURLs[key] = url
+}
+
+// noteCoverWant 记录本帧屏幕上正在显示的封面槽位（缺图时才需要补拉）。
+// 由各渲染函数在画封面时调用，handleTick 会为其中还没加载成功的发起请求。
+func (a *App) noteCoverWant(key string) {
+	if key == "" || a.coverURLs[key] == "" {
+		return
+	}
+	for _, w := range a.visibleCovers {
+		if w.key == key {
+			return
+		}
+	}
+	a.visibleCovers = append(a.visibleCovers, coverWant{url: a.coverURLs[key], key: key})
+}
+
+// ensureVisibleCoversCmd 为屏幕上缺图的封面发起加载：滚动出来的歌单卡片、
+// 缓存淘汰掉的封面、或上次下载失败冷却已过的封面都会在这里自动补上。
+func (a *App) ensureVisibleCoversCmd() tea.Cmd {
+	if a.coverOff || a.imgProto == imgOff {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for _, w := range a.visibleCovers {
+		if cmd := a.loadURLCoverCmd(w.url, w.key); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// putCoverImage 存入解码好的封面图；超过上限时按最久未使用的顺序逐个淘汰，
+// 不再整体清空（整体清空会把当前屏幕上的封面也一起抹掉，看起来就是封面突然不显示了）。
+func (a *App) putCoverImage(key string, img image.Image) {
+	if a.coverImages == nil {
+		a.coverImages = map[string]image.Image{}
+	}
+	if a.coverUse == nil {
+		a.coverUse = map[string]int64{}
+	}
+	a.coverImages[key] = img
+	a.touchCover(key)
+	for len(a.coverImages) > coverImageLimit {
+		old := ""
+		for k := range a.coverImages {
+			if k == key {
+				continue
+			}
+			if old == "" || a.coverUse[k] < a.coverUse[old] {
+				old = k
+			}
+		}
+		if old == "" {
+			break
+		}
+		delete(a.coverImages, old)
+		delete(a.coverUse, old)
+		for ck := range a.coverLines {
+			if strings.HasPrefix(ck, "thumb:"+old+"|") {
+				delete(a.coverLines, ck)
+			}
+		}
+	}
+}
+
+// touchCover 标记封面最近被使用（显示或写入），淘汰时优先保留。
+func (a *App) touchCover(key string) {
+	if key == "" {
+		return
+	}
+	a.coverClock++
+	if a.coverUse == nil {
+		a.coverUse = map[string]int64{}
+	}
+	a.coverUse[key] = a.coverClock
+}
+
+// loadCoverCmd 异步下载并解码歌曲封面，同一首歌同一时间只发一次请求。
 func (a *App) loadCoverCmd(song catalog.Song) tea.Cmd {
 	if a.coverOff {
 		return nil
 	}
 	key := song.Key()
 	url := strings.TrimSpace(song.Cover)
-	if url == "" || a.coverImages[key] != nil || a.coverTried[key] {
+	if url == "" {
 		return nil
 	}
-	a.coverTried[key] = true
-	dir := a.coverDir
-	return func() tea.Msg {
-		img, err := fetchCover(url, dir)
-		if err != nil {
-			return coverMsg{key: key}
-		}
-		return coverMsg{key: key, img: img}
-	}
+	a.rememberCoverURL(key, url)
+	return a.loadURLCoverCmd(url, key)
 }
 
-// loadURLCoverCmd 异步下载任意封面 URL（榜单封面、歌单封面）并按 key 缓存。
-// 与 loadCoverCmd 共用 coverImages / coverTried，同一个 key 只请求一次。
+// loadURLCoverCmd 异步下载任意封面 URL（歌曲、榜单、歌单）并按 key 缓存。
 func (a *App) loadURLCoverCmd(url, key string) tea.Cmd {
 	if a.coverOff || a.imgProto == imgOff {
 		return nil
 	}
 	url = strings.TrimSpace(url)
-	if url == "" || key == "" || a.coverImages[key] != nil || a.coverTried[key] {
+	if url == "" || key == "" {
+		return nil
+	}
+	a.rememberCoverURL(key, url)
+	if !a.coverLoadable(key) {
 		return nil
 	}
 	a.coverTried[key] = true
@@ -92,7 +199,11 @@ func (a *App) hasCover(key string) bool {
 	if a.coverOff || a.imgProto == imgOff {
 		return false
 	}
-	return a.coverImages[key] != nil
+	if a.coverImages[key] == nil {
+		return false
+	}
+	a.touchCover(key)
+	return true
 }
 
 // thumb 返回 w×h 的小尺寸缩略图：有真实封面时按当前协议渲染（Kitty 高清图或象限块），
@@ -105,6 +216,7 @@ func (a *App) thumb(key, sourceID string, w, h int) []string {
 		h = 1
 	}
 	if !a.hasCover(key) {
+		a.noteCoverWant(key)
 		if w < 9 || h < 3 {
 			return miniCover(sourceID, w, h)
 		}
@@ -209,7 +321,34 @@ func fetchCover(url, dir string) (image.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解码封面失败: %w", err)
 	}
-	return img, nil
+	return fitImage(img, coverMaxSide), nil
+}
+
+// fitImage 把图片等比缩到最长边不超过 maxSide（小图原样返回）。
+// 封面最大只显示约 288px，提前缩好既省内存也让后续编码更快。
+func fitImage(img image.Image, maxSide int) image.Image {
+	if img == nil || maxSide < 1 {
+		return img
+	}
+	b := img.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw <= 0 || sh <= 0 || (sw <= maxSide && sh <= maxSide) {
+		return img
+	}
+	nw, nh := maxSide, sh*maxSide/sw
+	if sh > sw {
+		nw, nh = sw*maxSide/sh, maxSide
+	}
+	if nw < 1 {
+		nw = 1
+	}
+	if nh < 1 {
+		nh = 1
+	}
+	if resized := resizeRGBA(img, nw, nh); resized != nil {
+		return resized
+	}
+	return img
 }
 
 func downloadCover(url string) ([]byte, error) {
