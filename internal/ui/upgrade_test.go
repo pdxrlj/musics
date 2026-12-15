@@ -1353,6 +1353,29 @@ func TestSidebarKeyboardFocus(t *testing.T) {
 	}
 }
 
+// TestPlayingSongLoadsCover 校验开始播放/切歌时会为侧边栏「正在播放」拉取封面，且同一首不重复请求。
+func TestPlayingSongLoadsCover(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	song := songs[0]
+	song.Cover = "https://example.com/cover.jpg"
+	app.coverDir = t.TempDir()
+
+	cmd := app.syncPlayingCover(media.Status{Song: &song})
+	if cmd == nil {
+		t.Fatal("播放带封面的歌曲时应发起封面加载")
+	}
+	if !app.coverTried[song.Key()] {
+		t.Fatal("应记录该歌曲的封面请求")
+	}
+	if again := app.syncPlayingCover(media.Status{Song: &song}); again != nil {
+		t.Fatal("同一首歌不应重复请求封面")
+	}
+	if app.syncPlayingCover(media.Status{}) != nil || app.coverSongKey != "" {
+		t.Fatal("没有播放歌曲时应重置封面请求状态")
+	}
+}
+
 // TestListKeyRepeatThrottled 校验按住方向键时连发会被限速，不会一下从榜单头滑到底部。
 func TestListKeyRepeatThrottled(t *testing.T) {
 	app := newTestApp(t)

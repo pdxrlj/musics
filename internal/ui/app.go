@@ -83,6 +83,7 @@ type App struct {
 	drag         *dragState        // 正在拖动进度条时的会话状态
 	tabStack     []Tab             // 标签页来路，供 esc 回退
 	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
+	coverSongKey string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
 	repeatKey    string            // 上一次被接受的列表移动键，用于限制按住时的连发速度
 	repeatAt     time.Time         // 上一次被接受的列表移动键的时间
 	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
@@ -253,15 +254,17 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	st := a.player.Status()
 	// 切歌后播放页跟着换歌并重新拉歌词。
 	lyricCmd := a.syncNowSong(st)
-	// 详情页的歌词也跟着进度走。
+	// 播放页的歌词也跟着进度走。
 	a.syncDetailFollow(st)
+	// 当前播放歌曲变化（含自动换源）时拉取封面，侧边栏「正在播放」缩略图才能显示真实封面。
+	coverCmd := a.syncPlayingCover(st)
 	// 播放页/详情页开着时提高帧率，粒子才顺得起来；其余页面保持 250ms。
 	next := func() tea.Cmd {
 		d := 250 * time.Millisecond
 		if (a.now.open || a.detail.open) && (st.State == media.StatePlaying || st.State == media.StatePaused) {
 			d = 120 * time.Millisecond
 		}
-		return tea.Batch(tickCmdAfter(d), lyricCmd)
+		return tea.Batch(tickCmdAfter(d), lyricCmd, coverCmd)
 	}
 
 	if st.State == media.StateError && st.Message != "" && st.Message != a.lastErr {
@@ -749,13 +752,30 @@ func (a *App) playPrev() tea.Cmd {
 func (a *App) startPlay(song catalog.Song) tea.Cmd {
 	a.finishedKy = ""
 	a.lastErr = ""
+	a.coverSongKey = song.Key()
 	a.player.Play(context.Background(), song)
-	return func() tea.Msg {
+	historyCmd := func() tea.Msg {
 		if err := a.store.AddHistory(song); err != nil {
 			return opDoneMsg{err: err}
 		}
 		return nil
 	}
+	// 立刻拉取正在播放歌曲的封面，供侧边栏缩略图使用。
+	return tea.Batch(a.loadCoverCmd(song), historyCmd)
+}
+
+// syncPlayingCover 在当前播放歌曲变化时（包括自动换源）异步拉取封面。
+func (a *App) syncPlayingCover(st media.Status) tea.Cmd {
+	if st.Song == nil {
+		a.coverSongKey = ""
+		return nil
+	}
+	key := st.Song.Key()
+	if key == a.coverSongKey {
+		return nil
+	}
+	a.coverSongKey = key
+	return a.loadCoverCmd(*st.Song)
 }
 
 func (a *App) appendQueueCmd() tea.Cmd {
