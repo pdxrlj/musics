@@ -1376,26 +1376,39 @@ func TestPlayingSongLoadsCover(t *testing.T) {
 	}
 }
 
-// TestListKeyRepeatThrottled 校验按住方向键时连发会被限速，不会一下从榜单头滑到底部。
+// TestListKeyRepeatThrottled 校验按住方向键的自动连发会被限速，而人手快速连按不受影响。
 func TestListKeyRepeatThrottled(t *testing.T) {
 	app := newTestApp(t)
 	songs := loadSample(app)
 	app.tab = TabHistory
-	app.history.list.Set(songs)
+	// 用双倍歌曲保证列表足够长，能区分 1/2/3/4 行的移动。
+	app.history.list.Set(append(append([]catalog.Song{}, songs...), songs...))
 
 	down := tea.KeyMsg{Type: tea.KeyDown}
 	app.Update(down)
 	if got := app.history.list.cursor; got != 1 {
 		t.Fatalf("第一次按 ↓ 应下移一行，实际 %d", got)
 	}
+	// 紧跟着的第二次（间隔远小于 80ms）视为按住连发，240ms 内应被限速丢弃。
 	app.Update(down)
 	if got := app.history.list.cursor; got != 1 {
-		t.Fatalf("120ms 内的连发应被限速丢弃，实际 cursor=%d", got)
+		t.Fatalf("按住连发应被限速丢弃，实际 cursor=%d", got)
 	}
-	time.Sleep(keyRepeatInterval + 20*time.Millisecond)
+	// 人手快速连按（间隔 90ms，大于连发判定阈值 80ms）不应被限速。
+	time.Sleep(90 * time.Millisecond)
 	app.Update(down)
 	if got := app.history.list.cursor; got != 2 {
-		t.Fatalf("间隔超过限速后应继续下移，实际 cursor=%d", got)
+		t.Fatalf("人手快速连按应生效，实际 cursor=%d", got)
+	}
+	// 等待超过按住连发间隔后再按住，仍应只生效一次。
+	time.Sleep(keyRepeatHoldEvery + 20*time.Millisecond)
+	app.Update(down)
+	if got := app.history.list.cursor; got != 3 {
+		t.Fatalf("等待后再次按 ↓ 应下移一行，实际 cursor=%d", got)
+	}
+	app.Update(down)
+	if got := app.history.list.cursor; got != 3 {
+		t.Fatalf("连续连发应被限速，实际 cursor=%d", got)
 	}
 }
 

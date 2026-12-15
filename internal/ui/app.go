@@ -84,8 +84,10 @@ type App struct {
 	tabStack     []Tab             // 标签页来路，供 esc 回退
 	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
 	coverSongKey string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
-	repeatKey    string            // 上一次被接受的列表移动键，用于限制按住时的连发速度
-	repeatAt     time.Time         // 上一次被接受的列表移动键的时间
+	repeatKey    string            // 上一次被处理的列表移动键
+	repeatLast   time.Time         // 上一次同键事件的时间（含被限速丢弃的连发）
+	repeatAccept time.Time         // 上一次被接受的列表移动键的时间
+	repeatHold   bool              // 当前是否处于按住连发状态
 	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
@@ -300,24 +302,38 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	return a, next()
 }
 
-// keyRepeatInterval 是按住列表移动键（j/k/↑/↓/翻页）时的最小生效间隔。
-// 系统按键连发通常 30ms 一次，按住一会儿就会从榜单中间直接滑到底部；
-// 限制到约 8 次/秒后按住只会平稳滚动几行，单次按键不受影响。
-const keyRepeatInterval = 120 * time.Millisecond
+// 按住列表移动键时的连发限速：
+// 系统按住连发通常 30ms 一次，按住 1 秒就会从榜单中间直接滑到底部。
+// 这里把「同键事件间隔很短」识别为按住连发，连发期间每 240ms 才生效一次（约 4 行/秒）；
+// 人手快速连按（间隔通常大于 80ms）不受影响，按一下仍然走一行。
+const (
+	keyRepeatBurstGap  = 80 * time.Millisecond
+	keyRepeatHoldEvery = 240 * time.Millisecond
+)
 
-// isRepeatThrottled 判断这次按键是否属于过快的连发，需要丢弃。
+// isRepeatThrottled 判断这次按键是否属于按住连发且还没到下一次生效时间。
 func (a *App) isRepeatThrottled(key string) bool {
 	switch key {
-	case "up", "down", "j", "k", "pgup", "pgdown":
+	case "up", "down", "j", "k", "pgup", "pgdown", "wheelup", "wheeldown":
 	default:
 		return false
 	}
 	now := time.Now()
-	if key == a.repeatKey && now.Sub(a.repeatAt) < keyRepeatInterval {
+	if key != a.repeatKey {
+		a.repeatKey = key
+		a.repeatHold = false
+		a.repeatLast = now
+		a.repeatAccept = now
+		return false
+	}
+	gap := now.Sub(a.repeatLast)
+	a.repeatLast = now
+	// 间隔很短说明是按住产生的自动连发；间隔较长则视为一次新的独立按键。
+	a.repeatHold = gap < keyRepeatBurstGap
+	if a.repeatHold && now.Sub(a.repeatAccept) < keyRepeatHoldEvery {
 		return true
 	}
-	a.repeatKey = key
-	a.repeatAt = now
+	a.repeatAccept = now
 	return false
 }
 

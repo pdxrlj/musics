@@ -45,6 +45,9 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
+		if a.isRepeatThrottled("wheelup") {
+			return a, nil
+		}
 		if a.picker.open {
 			return a, a.handlePickerKey("k")
 		}
@@ -53,6 +56,9 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, a.scrollBy(-3)
 	case tea.MouseButtonWheelDown:
+		if a.isRepeatThrottled("wheeldown") {
+			return a, nil
+		}
 		if a.picker.open {
 			return a, a.handlePickerKey("j")
 		}
