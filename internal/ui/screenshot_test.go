@@ -58,6 +58,9 @@ type shotScene struct {
 // shotRender 按 View 的拼装顺序渲染整屏，状态由场景直接注入。
 func shotRender(app *App, w, h int) string {
 	app.width, app.height = w, h
+	// 截图固定用象限块：覆盖式图协议需要帧尾控制序列才能显示，
+	// 测试直接拼帧不会执行 applyArtOverlay，否则封面会是一片空白。
+	app.imgProto = imgQuadrant
 	app.artReqs = app.artReqs[:0]
 	out := lipgloss.JoinVertical(lipgloss.Left,
 		app.viewMainArea(),
@@ -221,7 +224,20 @@ func shotPlaying(app *App, song catalog.Song, pos time.Duration) {
 		Duration: time.Duration(song.Duration) * time.Second,
 		Volume:   0.7,
 		Engine:   "mp3 320k",
+		Spectrum: shotSpectrum(),
 	}
+}
+
+// shotSpectrum 给截图造一段稳定的频谱能量，真实运行时由 FFT 分析器提供。
+func shotSpectrum() []float64 {
+	out := make([]float64, media.SpectrumBands)
+	for i := range out {
+		t := float64(i) / float64(maxInt(len(out)-1, 1))
+		base := 0.72*(1-t) + 0.22
+		wave := 0.10*math.Sin(float64(i)*0.9) + 0.06*math.Sin(float64(i)*2.3)
+		out[i] = clampFloat(base+wave, 0.05, 0.95)
+	}
+	return out
 }
 
 // shotCovers 为每首歌放一张渐变图，截图里就有真实的专辑封面。

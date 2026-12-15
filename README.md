@@ -1,6 +1,7 @@
 # music-tui
 
-[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![CI](https://github.com/pdxrlj/musics/actions/workflows/ci.yml/badge.svg)](https://github.com/pdxrlj/musics/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/pdxrlj/musics)](https://github.com/pdxrlj/musics/releases)
 
 在终端里搜歌、听歌的播放器。七个音乐平台的搜索结果聚在一屏，打开就有推荐歌单可逛（含汽水音乐的抖音热歌榜与推荐歌单），播放队列、歌词滚动、播放历史与收藏都在同一个界面里完成。
 
@@ -33,10 +34,24 @@
 
 ## 安装
 
+### Windows：Scoop（推荐）
+
+直接安装发布在 GitHub Release 上的清单文件：
+
+```powershell
+scoop install https://github.com/pdxrlj/musics/releases/download/v0.0.2/music-tui.json
+```
+
+装好后命令是 `music-tui`。`scoop install music-tui` 这种短名只有在清单被放进 Scoop 已添加的 bucket（main / extras 或自定义 bucket）时才可用；直链安装不需要任何前置配置。想用短名，可以自建一个 bucket 并把 `music-tui.json` 放进去，用户先执行一次 `scoop bucket add <名字> <仓库URL>` 即可。
+
+也可以从 [Releases](https://github.com/pdxrlj/musics/releases) 页面直接下载对应平台的二进制。
+
+### 从源码编译
+
 需要 Go 1.27 或更高版本（以 `go.mod` 为准）。
 
 ```bash
-git clone <repo> music-tui && cd music-tui
+git clone https://github.com/pdxrlj/musics.git music-tui && cd music-tui
 go build -o music-tui ./cmd/music-tui
 ./music-tui
 ```
@@ -127,12 +142,14 @@ music-tui --check --play       # 排查取流/解码/声卡问题
 cmd/music-tui/    入口：参数、路径、自检
 cmd/demo/         只打印搜索结果的命令行小工具
 internal/catalog/ 音乐源聚合、搜索重试、取流回退、播放队列、推荐发现（discover.go）
-internal/media/   缓存、解码、播放器
+internal/media/   缓存、解码、播放器、实时频谱分析（spectrum.go）
 internal/store/   SQLite：历史、收藏、设置
 internal/ui/      Bubble Tea 界面：主题（theme.go）、外壳与列表（views.go）、排行榜（rank.go）、
                   推荐页（discover.go）、封面与图像协议（coverart.go / image.go）、播放页与详情、
                   粒子视觉（particles.go）
-docs/screenshots/ README 用的界面截图
+docs/screenshots/ README 用的界面截图（PNG 成品与对应的 SVG 源文件）
+.github/workflows/ci.yml      推送 / PR 时检查格式、测试与编译
+.github/workflows/release.yml 推送 v* 标签时发布二进制与 Scoop 清单
 ```
 
 取流时的分层：`catalog.Search` 负责并发与重试，`catalog.ResolveStream` 负责同源、跨源回退，`media.Player` 只管缓存与音频输出。界面层不直接碰平台接口，所有播放动作都走 `Player`。
@@ -146,19 +163,27 @@ go test ./...
 
 界面截图由测试渲染真实帧生成 SVG，再转成 PNG 供 README 使用（`docs/screenshots/*.svg` 是源文件，需要重截时一并提交）：
 
-```bash
-# Windows PowerShell。注意必须给绝对路径：go test 的工作目录是包目录，
+```powershell
+# Windows PowerShell。必须给绝对路径：go test 的工作目录是包目录，
 # 写相对路径会把 SVG 落到 internal/ui/docs/screenshots 去。
 $env:TUI_SHOT_DIR = "$PWD\docs\screenshots"
-go test ./internal/ui -run TestWriteScreenshots
+go test ./internal/ui -run TestWriteScreenshots -count=1
 
-# 转 PNG，两者都要绝对路径
-rsvg-convert -w 2400 -h 1428 search.svg -o D:\abs\path\search.png
-msedge --headless=new --disable-gpu --hide-scrollbars --window-size=2400,1428 `
-  --user-data-dir=$env:TEMP\shot-profile --screenshot=D:\abs\path\search.png file:///D:/abs/path/search.svg
+# SVG 转 PNG：各场景尺寸不同（从 SVG 根元素的 width/height 读取）
+# discover/search: 2400x1428，rank/nowplaying: 2400x1512，detail: 2600x1764
+rsvg-convert -w 2400 -h 1428 docs\screenshots\discover.svg -o docs\screenshots\discover.png
 ```
 
-`--window-size` 取 SVG 根元素的 `width`/`height`。Edge 复用同一个 `--user-data-dir` 会命中缓存导致 PNG 不更新，批量重转时每个文件换一个 profile 目录。
+批量重转时可以按 SVG 的 `width`/`height` 自动取尺寸，或用 Edge 截图（每个文件换一个 `--user-data-dir`，否则会命中缓存导致 PNG 不更新）：
+
+```powershell
+msedge --headless=new --disable-gpu --hide-scrollbars --window-size=2400,1428 `
+  --user-data-dir="$env:TEMP\shot-profile-1" --screenshot=D:\abs\path\search.png file:///D:/abs/path/search.svg
+```
+
+## 发布
+
+推送 `v*` 标签（例如 `v0.0.2`）会触发 `.github/workflows/release.yml`：自动编译 `music-tui-linux-amd64`、`music-tui-darwin-arm64`、`music-tui-windows-amd64.exe`，用标签号注入版本，生成带 SHA256 的 `music-tui.json`，并创建 GitHub Release 上传全部资产。当前版本为 **v0.0.2**。
 
 CI 会检查 `gofmt -l`、`go vet`，并在 Linux、macOS、Windows 上跑 `go test ./...` 与编译。
 
