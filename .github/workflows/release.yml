@@ -50,7 +50,7 @@ jobs:
       - name: 编译二进制
         run: |
           mkdir -p dist
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             ver="${GITHUB_REF_NAME#v}"
           else
             ver="${{ inputs.version }}"
