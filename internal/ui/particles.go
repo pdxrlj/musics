@@ -139,9 +139,9 @@ func renderVisualStage(frame, cols, rows int, playing bool, hueSeed float64) []s
 			if x < 0 || x >= cols || y < 0 || y >= rows || canvas[y*cols+x].has {
 				continue
 			}
-			ch, v := "·", 0.35+0.55*alpha
+			ch, v := ".", 0.35+0.55*alpha
 			if i%6 == 0 {
-				ch, v = "◦", 0.5+0.5*alpha
+				ch, v = "o", 0.5+0.5*alpha
 			}
 			r, g, b := hsvRGB(hueSeed+float64(i)*7, 0.45, v)
 			put(y, x, stageCell{has: true, glyph: ch,
@@ -163,7 +163,7 @@ func renderVisualStage(frame, cols, rows int, playing bool, hueSeed float64) []s
 		if x < 0 || x >= cols || y < 0 || y >= rows {
 			continue
 		}
-		glyphs := []string{"·", "◦", "○", "✦"}
+		glyphs := []string{".", "o", "O", "+"}
 		r, g, b := hsvRGB(hueSeed+float64(frame)*2+float64(i)*26, 0.8, 0.95)
 		put(y, x, stageCell{has: true, glyph: glyphs[i%len(glyphs)], bold: i%3 == 0,
 			top: [3]float64{float64(r), float64(g), float64(b)}})
@@ -184,7 +184,7 @@ func renderVisualStage(frame, cols, rows int, playing bool, hueSeed float64) []s
 			}
 			fade := life / 44 // 0 在最下方，越接近 1 越高越淡
 			v := 0.9 - 0.65*fade
-			glyph := []string{"♪", "♫", "♩"}[i%3]
+			glyph := []string{"*", "+", "~"}[i%3]
 			r, g, b := hsvRGB(hueSeed+float64(i)*40, 0.65, v)
 			put(y, x, stageCell{has: true, glyph: glyph,
 				top: [3]float64{float64(r), float64(g), float64(b)}})

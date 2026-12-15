@@ -15,60 +15,61 @@ type sourceArt struct {
 }
 
 // artAll 是「全部来源」使用的封面。
+// 花纹只用 ASCII 与块元素，避免 ♪ ♥ ▶ 等符号在部分终端里被渲染成彩色 emoji。
 var artAll = sourceArt{
 	Name:  "ALL",
-	Gem:   "✦",
-	Motif: []string{"✦ ✧ ✦ ✧ ✦", "▁▃▅▇▅▃▁▃▅", "☁ ♪ ☁ ♪ ☁"},
+	Gem:   "*",
+	Motif: []string{"* + * + *", "▁▃▅▇▅▃▁▃▅", "+ * + * +"},
 }
 
 // sourceArts 为每个音乐源准备了一套独立的图样。
 var sourceArts = map[string]sourceArt{
 	"kugou": {
 		Name:  "KUGOU",
-		Gem:   "♫",
-		Motif: []string{"♫ ▂▄▆█▆▄▂ ♫", "▁▃▅▇▅▃▁▃▅", "♫ ♪ ♫ ♪ ♫"},
+		Gem:   "#",
+		Motif: []string{"# = # = #", "▁▃▅▇▅▃▁▃▅", "= # = # ="},
 	},
 	"netease": {
 		Name:  "163",
-		Gem:   "☁",
-		Motif: []string{"☁ ☁ ☁ ☁ ☁", "▁▂▃▄▅▆▇█▇▆", "☁ ♪ ☁ ♪ ☁"},
+		Gem:   "~",
+		Motif: []string{"~ ~ ~ ~ ~", "▁▂▃▄▅▆▇█▇▆", "~ ~ ~ ~ ~"},
 	},
 	"qq": {
 		Name:  "QQ",
-		Gem:   "♬",
-		Motif: []string{"♬ ♪ ♫ ♬ ♪", "█▇▆▅▄▃▂▁▂▃", "♪ ♬ ♪ ♬ ♪"},
+		Gem:   "%",
+		Motif: []string{"% # % # %", "█▇▆▅▄▃▂▁▂▃", "# % # % #"},
 	},
 	"kuwo": {
 		Name:  "KUWO",
-		Gem:   "◉",
-		Motif: []string{"◉ ○ ◉ ○ ◉", "▅▄▃▂▁▂▃▄▅", "○ ◉ ○ ◉ ○"},
+		Gem:   "o",
+		Motif: []string{"o O o O o", "▅▄▃▂▁▂▃▄▅", "O o O o O"},
 	},
 	"migu": {
 		Name:  "MIGU",
-		Gem:   "▷",
-		Motif: []string{"▷ ▷ ▷ ▷ ▷", "▃▅▇█▇▅▃▁▃", "▷ ◁ ▷ ◁ ▷"},
+		Gem:   ">",
+		Motif: []string{"> > > > >", "▃▅▇█▇▅▃▁▃", "> < > < >"},
 	},
 	"soda": {
 		Name:  "SODA",
-		Gem:   "✦",
-		Motif: []string{"✦ ♪ ✦ ♪ ✦", "▁▃▅▇█▇▅▃▁", "♪ ✦ ♪ ✦ ♪"},
+		Gem:   "+",
+		Motif: []string{"+ * + * +", "▁▃▅▇█▇▅▃▁", "* + * + *"},
 	},
 	"bilibili": {
 		Name:  "BILI",
-		Gem:   "▶",
-		Motif: []string{"▶ ◀ ▶ ◀ ▶", "▇▅▃▁▃▅▇█▇", "◀ ▶ ◀ ▶ ◀"},
+		Gem:   "B",
+		Motif: []string{"< > < > <", "▇▅▃▁▃▅▇█▇", "> < > < >"},
 	},
 	"library": {
 		Name:  "LIB",
-		Gem:   "❖",
-		Motif: []string{"❖ ♥ ❖ ♥ ❖", "▁▃▅▇ ♥ ▇▅▃", "♪ ▂▄▆ ♪ ▆▄▂"},
+		Gem:   "=",
+		Motif: []string{"= + = + =", "▁▃▅▇ + ▇▅▃", "+ = + = +"},
 	},
 }
 
 var defaultArt = sourceArt{
 	Name:  "MUSIC",
-	Gem:   "♪",
-	Motif: []string{"♪ · ♫ · ♪", "▁▂▃▅▇▅▃▂▁", "♫ ♪ ♫ ♪ ♫"},
+	Gem:   "~",
+	Motif: []string{"~ * ~ * ~", "▁▂▃▅▇▅▃▂▁", "* ~ * ~ *"},
 }
 
 // artKey 把空的来源 ID 映射成「全部来源」。

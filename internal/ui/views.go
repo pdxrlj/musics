@@ -159,20 +159,11 @@ func joinColumns(left []string, leftW int, right []string) []string {
 
 // ---- 侧边栏 ----
 
-// 图标统一取自几何/符号字形，且都为单宽，视觉尺寸接近，避免不同字形大小参差。
-var (
-	iconDiscover = "◆"
-	iconSearch   = "⌕"
-	iconRank     = "★"
-	iconHistory  = "◷"
-	iconFav      = "♥"
-)
-
-var tabIcons = []string{iconDiscover, iconSearch, iconRank, iconHistory, iconFav}
-
+// 侧边栏导航与标题统一只用文字：符号字形在不同终端里容易被渲染成彩色 emoji
+// 或大小参差的图标，去掉后各平台显示一致、对齐也更稳。
 func (a *App) viewSidebar(w, h int) []string {
 	lines := make([]string, 0, h)
-	lines = append(lines, padStyled(" "+gradientText("♪ music", rgbViolet, rgbPink), w))
+	lines = append(lines, padStyled(" "+gradientText("MUSIC TUI", rgbViolet, rgbPink), w))
 	lines = append(lines, padStyled(" "+styleFaint.Render("terminal player"), w))
 	lines = append(lines, padStyled("", w))
 	lines = append(lines, padStyled(" "+styleFaint.Render("NAV"), w))
@@ -200,15 +191,13 @@ func (a *App) viewSidebar(w, h int) []string {
 }
 
 func (a *App) sidebarNavLine(i, w int) string {
-	icon, title := tabIcons[i], tabTitles[i]
-	nameW := maxInt(w-5, 4)
+	title := tabTitles[i]
+	nameW := maxInt(w-3, 4)
 	if Tab(i) == a.tab {
-		// 图标单独渲染且不加粗，与未选中态保持同样的笔画粗细；内容列与未选中态对齐。
-		iconCell := styleSelIcon.Render(icon)
-		label := styleSelected.Render(padRight("  "+title, w-3))
-		return styleAccent.Render("▌") + iconCell + label + " "
+		label := styleSelected.Render(padRight(" "+title, w-2))
+		return styleAccent.Render("▌") + label + " "
 	}
-	return " " + styleFaint.Render(icon) + "  " + styleMuted.Render(padRight(title, nameW)) + " "
+	return "  " + styleMuted.Render(padRight(title, nameW)) + " "
 }
 
 // sidebarBottom 生成侧边栏底部的「正在播放」卡片与队列信息。
@@ -218,7 +207,7 @@ func (a *App) sidebarBottom(w int) []string {
 	if st.Song == nil {
 		lines = append(lines,
 			padStyled(" "+styleFaint.Render("NOW PLAYING"), w),
-			padStyled(" "+styleFaint.Render(truncate("♪ 未在播放", w-2)), w),
+			padStyled(" "+styleFaint.Render(truncate("未在播放", w-2)), w),
 		)
 	} else {
 		song := *st.Song
@@ -248,7 +237,7 @@ func (a *App) sidebarBottom(w int) []string {
 
 // compactNav 生成窄屏下的单行导航，并返回各标签的命中区间。
 func (a *App) compactNav() (string, []tabSpan) {
-	left := " " + gradientText("♪ MUSIC TUI", rgbViolet, rgbPink) + "  "
+	left := " " + gradientText("MUSIC TUI", rgbViolet, rgbPink) + "  "
 	spans := make([]tabSpan, 0, len(tabTitles))
 	for i, title := range tabTitles {
 		label := fmt.Sprintf("%d %s", i+1, title)
@@ -378,7 +367,7 @@ func (a *App) viewSearch(w, h int) string {
 	if gap := (w - 2) - styledWidth(inputLine) - styledWidth(hint) - 1; gap >= 1 {
 		inputLine += spaces(gap) + hint
 	}
-	lines = append(lines, panelLines(iconSearch+" 搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
+	lines = append(lines, panelLines("搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
 
 	// 结果面板
 	panelH := body - 3
@@ -402,7 +391,7 @@ func (a *App) searchResultPanel(w, panelH int) []string {
 		title = "搜索结果 · " + a.search.keyword
 	}
 	right := strconv.Itoa(a.search.list.Len()) + " 首"
-	return panelLines("♪ "+title, right, body, w, panelH, true)
+	return panelLines(title, right, body, w, panelH, true)
 }
 
 // searchHero 渲染结果面板顶部的预览条：左侧封面，右侧当前选中歌曲的信息。
@@ -538,10 +527,10 @@ func (a *App) searchPlaceholder() string {
 // ---- 历史 / 收藏页 ----
 
 func (a *App) viewLibrary(w, h int, pane *libraryPane) string {
-	title, placeholder, gem := "播放历史", "还没有播放记录，去 搜索 或 排行 里挑一首吧", iconHistory
+	title, placeholder := "播放历史", "还没有播放记录，去 搜索 或 排行 里挑一首吧"
 	hint := "d 删除 · c 清空 · enter 播放 · i 详情 · A 全部播放"
 	if pane.kind == kindFavorites {
-		title, placeholder, gem = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏", iconFav
+		title, placeholder = "我的收藏", "还没有收藏，在列表里按 f 或进入详情页按 f 即可收藏"
 		hint = "d 取消收藏 · enter 播放 · i 详情 · A 全部播放"
 	}
 	lines := []string{a.viewPageHeader(title, strconv.Itoa(pane.list.Len())+" 首", styleFaint.Render(hint)+"  ", w)}
@@ -552,25 +541,24 @@ func (a *App) viewLibrary(w, h int, pane *libraryPane) string {
 	inner := make([]string, 0, body-2)
 	rows := body - 2 - 1
 	if pane.list.Len() == 0 {
-		inner = append(inner, emptyState(rows, w-2, gem, placeholder)...)
+		inner = append(inner, emptyState(rows, w-2, placeholder)...)
 	} else {
 		inner = append(inner, a.viewColumnHeader(w-2))
 		inner = append(inner, a.renderList(&pane.list, w-2, rows, placeholder, false)...)
 	}
-	lines = append(lines, panelLines(gem+" "+title, strconv.Itoa(pane.list.Len())+" 首", inner, w, body, true)...)
+	lines = append(lines, panelLines(title, strconv.Itoa(pane.list.Len())+" 首", inner, w, body, true)...)
 	return strings.Join(lines, "\n")
 }
 
-// emptyState 在列表为空时给出一块居中的提示：大图标 + 说明 + 操作建议。
-func emptyState(rows, w int, glyph, msg string) []string {
+// emptyState 在列表为空时给出一块居中的提示：说明 + 操作建议。
+func emptyState(rows, w int, msg string) []string {
 	if rows < 1 {
 		rows = 1
 	}
 	out := make([]string, 0, rows)
-	iconLine := styleAccent.Render(glyph)
 	msgLine := styleMuted.Render(truncate(msg, maxInt(w-4, 8)))
 	hintLine := styleFaint.Render("按 ? 查看全部快捷键")
-	content := []string{"", iconLine, "", msgLine, hintLine}
+	content := []string{"", msgLine, "", hintLine}
 	top := maxInt((rows-len(content))/2, 0)
 	for i := 0; i < rows; i++ {
 		idx := i - top
@@ -664,9 +652,9 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 		rank = song.Rank
 	}
 	num := padLeft(number, 3) + " "
-	fav := " "
+	fav := false
 	if a.favorites[song.Key()] {
-		fav = "♥"
+		fav = true
 	}
 
 	var b strings.Builder
@@ -697,8 +685,8 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 		b.WriteString(paint(num, colorFaint, false, bg, false))
 	}
 	// 收藏 2 列
-	if fav == "♥" {
-		b.WriteString(paint("♥ ", colorAccent2, true, bg, selected))
+	if fav {
+		b.WriteString(paint("* ", colorAccent2, true, bg, selected))
 	} else {
 		b.WriteString(paint("  ", colorText, false, bg, selected))
 	}
@@ -782,7 +770,7 @@ func (a *App) viewPlayerBar() string {
 	// 第二行：控制条。
 	if st.Song == nil {
 		// 空闲时只保留状态与音量，快捷键提示统一交给最底部状态栏，避免两行重复。
-		left := " " + styleMuted.Render("♪ 未在播放")
+		left := " " + styleMuted.Render("未在播放")
 		right := volumeMeter(st.Volume) + " " + styleMuted.Render(fmt.Sprintf("%3.0f%%", st.Volume*100))
 		mid := left
 		if gap := w - styledWidth(left) - styledWidth(right) - 1; gap > 0 {
@@ -791,27 +779,27 @@ func (a *App) viewPlayerBar() string {
 		return progress + "\n" + padStyled(mid, w)
 	}
 
-	icon, iconStyle := "▶", stylePlaying
+	// 左侧状态配色：播放中绿、暂停强调色、出错红色、其余淡显。
+	titleStyle := styleBold
 	switch st.State {
-	case media.StatePaused:
-		icon, iconStyle = "❚❚", styleAccent
-	case media.StateLoading:
-		icon, iconStyle = "◌", styleCyan
+	case media.StatePlaying:
+		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorGreen)
+	case media.StatePaused, media.StateLoading:
+		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorAccent)
 	case media.StateError:
-		icon, iconStyle = "✕", styleError
+		titleStyle = styleError.Bold(true)
 	case media.StateFinished:
-		icon, iconStyle = "■", styleMuted
+		titleStyle = styleMuted.Bold(true)
 	}
 
-	// 左侧：状态 + 歌名 + 歌手 + 音质 + 来源胶囊。
-	left := " " + iconStyle.Render(icon) + " " +
-		styleBold.Render(truncate(st.Song.Title(), 24)) +
+	// 左侧：歌名 + 歌手 + 音质 + 来源胶囊。
+	left := " " + titleStyle.Render(truncate(st.Song.Title(), 24)) +
 		styleMuted.Render(" · "+truncate(st.Song.Singer(), 14))
 	if quality := st.Song.QualityLabel(); quality != "" {
 		left += styleFaint.Render("  " + quality)
 	}
 	left += " " + sourceBadgePill(st.Song.SourceID, st.Song.Badge(), rowBadgeW)
-	leftLite := " " + iconStyle.Render(icon) + " " + styleBold.Render(truncate(st.Song.Title(), 18))
+	leftLite := " " + titleStyle.Render(truncate(st.Song.Title(), 18))
 
 	// 右侧：时间 + 音量。
 	clockText := fmt.Sprintf("%s / %s", clock(st.Position), clock(st.Duration))
@@ -819,14 +807,14 @@ func (a *App) viewPlayerBar() string {
 		styleMuted.Render(fmt.Sprintf("%3.0f%%", st.Volume*100))
 	rightLite := styleMuted.Render(clockText)
 
-	// 中间：传输控制。用普通几何符号而不是 ⏮⏸⏭，避免被终端当成彩色 emoji 渲染。
-	pauseIcon := "▶"
+	// 中间：传输控制。全部用 ASCII 文本，避免不同终端把符号渲染成彩色 emoji。
+	pauseIcon := ">"
 	if st.State == media.StatePlaying {
-		pauseIcon = "❚❚"
+		pauseIcon = "||"
 	}
-	controls := styleAccent.Render("◀◀") + "  " +
-		iconStyle.Render(pauseIcon) +
-		"  " + styleAccent.Render("▶▶")
+	controls := styleAccent.Render("<<") + "  " +
+		styleAccent.Render(pauseIcon) +
+		"  " + styleAccent.Render(">>")
 
 	line := ""
 	switch {
@@ -897,9 +885,9 @@ func (a *App) viewStatusBar() string {
 func (a *App) statusHint() string {
 	if a.picker.open {
 		if a.width < 60 {
-			return keyHints("↑↓", "选择", "enter", "确定", "esc", "取消")
+			return keyHints("j/k", "选择", "enter", "确定", "esc", "取消")
 		}
-		return keyHints("↑↓", "选择来源", "enter", "确定", "esc", "取消")
+		return keyHints("j/k", "选择来源", "enter", "确定", "esc", "取消")
 	}
 	if a.now.open {
 		switch {
@@ -930,21 +918,21 @@ func (a *App) statusHint() string {
 	if a.tab == TabDiscover {
 		switch {
 		case a.width < 60:
-			return keyHints("↑↓", "选择", "→", "下一栏", "s", "换源", "?", "帮助")
+			return keyHints("j/k", "选择", "右", "下一栏", "s", "换源", "?", "帮助")
 		case a.width < 96:
-			return keyHints("↑↓", "选择", "←/→", "切换栏", "enter", "进入", "s", "换源")
+			return keyHints("j/k", "选择", "左/右", "切换栏", "enter", "进入", "s", "换源")
 		default:
-			return keyHints("↑↓", "选择", "←/→", "切换 分类/歌单/歌曲", "enter", "播放", "s", "换源", "r", "刷新", "?", "帮助")
+			return keyHints("j/k", "选择", "左/右", "切换 分类/歌单/歌曲", "enter", "播放", "s", "换源", "r", "刷新", "?", "帮助")
 		}
 	}
 	if a.tab == TabRank {
 		switch {
 		case a.width < 60:
-			return keyHints("↑↓", "选榜", "→", "歌曲", "s", "换源", "?", "帮助")
+			return keyHints("j/k", "选榜", "右", "歌曲", "s", "换源", "?", "帮助")
 		case a.width < 96:
-			return keyHints("↑↓", "选榜单", "→", "进歌曲", "s", "换源", "i", "详情")
+			return keyHints("j/k", "选榜单", "右", "进歌曲", "s", "换源", "i", "详情")
 		default:
-			return keyHints("↑↓", "选榜单", "→/enter", "进歌曲", "enter", "播放", "s", "换源", "i", "详情", "?", "帮助")
+			return keyHints("j/k", "选榜单", "右/enter", "进歌曲", "enter", "播放", "s", "换源", "i", "详情", "?", "帮助")
 		}
 	}
 	// 播放中优先显示控制键与播放页入口。
@@ -974,7 +962,7 @@ func (a *App) viewHelp(w, h int) string {
 	entries := [][2]string{
 		{"1 ~ 5", "切换 推荐 / 搜索 / 排行 / 历史 / 收藏"},
 		{"tab, shift+tab", "循环切换标签页"},
-		{"← / →", "推荐页切换 分类 / 歌单 / 歌曲；其它页快退快进 5 秒"},
+		{"左 / 右", "推荐页切换 分类 / 歌单 / 歌曲；其它页快退快进 5 秒"},
 		{"/", "聚焦搜索框"},
 		{"enter", "播放选中歌曲（推荐页里逐栏进入）"},
 		{"i / v", "歌曲详情（高清封面 + 信息卡 + 歌词） / 正在播放（全屏封面 + 跟随歌词）"},

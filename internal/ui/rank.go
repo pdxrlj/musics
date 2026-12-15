@@ -151,8 +151,8 @@ func (a *App) viewRank(w, h int) string {
 	rightW := w - leftW
 	leftBody := a.renderRankListBody(leftW-2, body-2)
 	rightBody := a.renderRankSongsBody(rightW-2, body-2)
-	left := panelLines(iconRank+" 榜单", strconv.Itoa(len(a.rank.lists))+" 个", leftBody, leftW, body, a.rank.focus == 0)
-	right := panelLines("♪ "+a.rankChartTitle(), strconv.Itoa(a.rank.songs.Len())+" 首", rightBody, rightW, body, a.rank.focus == 1)
+	left := panelLines("榜单", strconv.Itoa(len(a.rank.lists))+" 个", leftBody, leftW, body, a.rank.focus == 0)
+	right := panelLines(a.rankChartTitle(), strconv.Itoa(a.rank.songs.Len())+" 首", rightBody, rightW, body, a.rank.focus == 1)
 	for i := 0; i < body; i++ {
 		lines = append(lines, left[i]+right[i])
 	}
@@ -206,7 +206,7 @@ func (a *App) renderRankListBody(innerW, bodyH int) []string {
 		bodyH = 1
 	}
 	if len(a.rank.lists) == 0 {
-		msg := " ◌ 正在加载榜单 ..."
+		msg := "正在加载榜单 ..."
 		if !a.rank.loading {
 			msg = " 该来源暂时没有榜单，按 s 换一个平台"
 		}
@@ -245,7 +245,7 @@ func (a *App) renderRankListBody(innerW, bodyH int) []string {
 
 // renderRankGroupRow 渲染分组标题行：小标签 + 渐变细线，宽度恰为 width。
 func renderRankGroupRow(group string, width int) string {
-	label := " " + styleFaint.Render("▪ "+group)
+	label := " " + styleFaint.Render(group)
 	used := styledWidth(label)
 	rest := width - used - 1
 	if rest < 1 {
@@ -269,9 +269,6 @@ func renderRankItemRow(tl model.TopList, width int, selected, focused bool) stri
 	}
 	nameW := maxInt(width-2-metaW, 6)
 	name := tl.Name
-	if tl.ID == hotListID {
-		name = iconDiscover + " " + name
-	}
 
 	if selected {
 		innerW := width - 1
@@ -455,11 +452,11 @@ func (a *App) renderRankSongsBody(innerW, bodyH int) []string {
 func (a *App) rankPlaceholder() string {
 	switch {
 	case a.rank.loading:
-		return "◌ 加载中 ..."
+		return "加载中 ..."
 	case len(a.rank.lists) == 0:
 		return "正在拉取榜单，稍等一下；按 s 可换一个音乐平台"
 	default:
-		return "↑↓ 选榜单 · → 或 enter 进入歌曲 · enter 播放 · s 换音乐源"
+		return "j/k 选榜单 · 右方向键或 enter 进入歌曲 · enter 播放 · s 换音乐源"
 	}
 }
 

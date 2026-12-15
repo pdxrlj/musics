@@ -153,7 +153,7 @@ func (a *App) viewDetail(w, h int) string {
 	}
 
 	hint, hintStyle := detailHint(a.detail, lyrics, active)
-	head := styleSectionTitle.Render(" ♪ 歌词")
+	head := styleSectionTitle.Render(" 歌词")
 	head += hintStyle.Render("  " + truncate(hint, maxInt(w-styledWidth(head)-3, 8)))
 	lines = append(lines, padStyled(head, w))
 
@@ -199,7 +199,7 @@ func (a *App) detailLyricRow(text string, idx, active, w int) string {
 	text = truncate(text, maxInt(w-8, 8))
 	switch {
 	case idx == active:
-		return padStyled("  "+styleLyricBand.Render(" ♪ "+text+" "), w)
+		return padStyled("  "+styleLyricBand.Render(" "+text+" "), w)
 	case active >= 0 && idx < active:
 		return padStyled(styleFaint.Render("  "+text), w)
 	default:
@@ -230,7 +230,7 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 	}
 
 	lines := []string{
-		styleAccent.Render(truncate("♪ "+song.Title(), width)),
+		styleAccent.Render(truncate(song.Title(), width)),
 		detailKV("歌手", song.Singer(), width),
 		detailKV("专辑", album, width),
 		detailKV("来源", song.Badge()+" · "+song.DurationLabel()+" · "+quality+" · "+format, width),
@@ -248,17 +248,17 @@ func (a *App) detailInfo(song catalog.Song, width, rows int) []string {
 		case media.StatePlaying:
 			lines = append(lines, stylePlaying.Render(beatFrame(a.anim)+" "+line))
 		case media.StateError:
-			lines = append(lines, styleError.Render("✕ "+line))
+			lines = append(lines, styleError.Render(line))
 		default:
-			lines = append(lines, styleAccent.Render("· "+line))
+			lines = append(lines, styleAccent.Render(line))
 		}
 	default:
 		lines = append(lines, styleFaint.Render("状态  未播放（enter 开始）"))
 	}
 
-	mark := "♡ 未收藏"
+	mark := "未收藏"
 	if a.favorites[song.Key()] {
-		mark = stylePink.Render("♥ 已收藏")
+		mark = stylePink.Render("已收藏")
 	}
 	if song.Rank > 0 {
 		lines = append(lines, styleFaint.Render(truncate("排名  第 "+strconv.Itoa(song.Rank)+" 名 · "+mark, width)))

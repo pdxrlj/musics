@@ -828,7 +828,7 @@ func (a *App) ensureTabLoaded() tea.Cmd {
 	case TabRank:
 		if a.needRankHint {
 			a.needRankHint = false
-			a.setNotice("榜单入口：3 排行 · 左栏 ↑↓ 选榜单，→ 或 enter 进入歌曲，enter 播放，s 换平台")
+			a.setNotice("榜单入口：3 排行 · 左栏 j/k 选榜单，右方向键或 enter 进入歌曲，enter 播放，s 换平台")
 			if a.store != nil {
 				_ = a.store.SetSetting("hint_rank", "1")
 			}
@@ -1311,7 +1311,7 @@ func (a *App) applySearchSort(keepKey string) {
 func (a *App) openDetailCmd() tea.Cmd {
 	song, ok := a.selectedSong()
 	if !ok {
-		a.setNotice("先选中一首歌（↑↓ 或鼠标点击），再按 i 看详情")
+		a.setNotice("先选中一首歌（j/k 或鼠标点击），再按 i 看详情")
 		return nil
 	}
 

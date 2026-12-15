@@ -123,19 +123,19 @@ func (a *App) viewDiscover(w, h int) string {
 	leftW, midW, rightW, wide := a.discoverCols(w)
 	ox, _ := a.mainOrigin()
 
-	left := panelLines(iconDiscover+" 分类", "", a.renderDiscoverCats(ox+1, leftW-2, body-2), leftW, body, a.discover.focus == 0)
+	left := panelLines("分类", "", a.renderDiscoverCats(ox+1, leftW-2, body-2), leftW, body, a.discover.focus == 0)
 	var right []string
 	if wide {
-		mid := panelLines("♪ 歌单", strconv.Itoa(len(a.discover.playlists))+" 个",
+		mid := panelLines("歌单", strconv.Itoa(len(a.discover.playlists))+" 个",
 			a.renderDiscoverPlaylists(ox+leftW+1, midW-2, body-2), midW, body, a.discover.focus == 1)
-		songs := panelLines("♫ "+a.discoverSongsTitle(), strconv.Itoa(a.discover.songs.Len())+" 首",
+		songs := panelLines(a.discoverSongsTitle(), strconv.Itoa(a.discover.songs.Len())+" 首",
 			a.renderDiscoverSongs(ox+leftW+midW+1, rightW-2, body-2), rightW, body, a.discover.focus == 2)
 		right = joinPanels(mid, midW, songs)
 	} else if a.discover.focus == 2 {
-		right = panelLines("♫ "+a.discoverSongsTitle(), strconv.Itoa(a.discover.songs.Len())+" 首",
+		right = panelLines(a.discoverSongsTitle(), strconv.Itoa(a.discover.songs.Len())+" 首",
 			a.renderDiscoverSongs(ox+leftW+1, rightW-2, body-2), rightW, body, true)
 	} else {
-		right = panelLines("♪ 歌单", strconv.Itoa(len(a.discover.playlists))+" 个",
+		right = panelLines("歌单", strconv.Itoa(len(a.discover.playlists))+" 个",
 			a.renderDiscoverPlaylists(ox+leftW+1, rightW-2, body-2), rightW, body, a.discover.focus == 1)
 	}
 	for i := 0; i < body; i++ {
@@ -195,9 +195,9 @@ func (a *App) renderDiscoverCats(x0, innerW, bodyH int) []string {
 	a.discoverGeom.catN = 0
 
 	if len(rows) == 0 {
-		msg := " ◌ 正在加载推荐分类 ..."
+		msg := "正在加载推荐分类 ..."
 		if !d.catsLoading && d.catErr != "" {
-			msg = " ✕ " + d.catErr
+			msg = "加载失败：" + d.catErr
 		}
 		return fillBody([]string{styleFaint.Render(truncate(msg, innerW))}, bodyH)
 	}
@@ -229,9 +229,6 @@ func (a *App) renderDiscoverCats(x0, innerW, bodyH int) []string {
 // renderCatRow 渲染一个推荐分类：选中行带强调竖条与底色。
 func renderCatRow(cat model.PlaylistCategory, width int, selected, focused bool) string {
 	label := cat.Name
-	if cat.Extra["virtual"] == "1" {
-		label = iconDiscover + " " + label
-	}
 	if selected {
 		innerW := width - 1
 		inner := padRight(" "+truncate(label, innerW-1), innerW)
@@ -255,12 +252,12 @@ func (a *App) renderDiscoverPlaylists(x0, innerW, bodyH int) []string {
 	a.discoverGeom.plStart, a.discoverGeom.plN = start, end-start
 
 	if len(d.playlists) == 0 {
-		msg := " ← 选一个分类看看推荐歌单"
+		msg := "选一个分类看看推荐歌单"
 		switch {
 		case d.plLoading:
-			msg = " ◌ 正在加载推荐歌单 ..."
+			msg = "正在加载推荐歌单 ..."
 		case d.plErr != "":
-			msg = " ✕ " + d.plErr
+			msg = "加载失败：" + d.plErr
 		}
 		return fillBody([]string{styleFaint.Render(truncate(msg, innerW))}, bodyH)
 	}
@@ -367,14 +364,14 @@ func (a *App) renderDiscoverSongs(x0, innerW, bodyH int) []string {
 
 	out := []string{a.viewColumnHeader(innerW)}
 	if d.songs.Len() == 0 {
-		msg := " → 选一个歌单，回车加载歌曲"
+		msg := "选一个歌单，回车加载歌曲"
 		switch {
 		case d.songsLoading:
-			msg = " ◌ 正在加载歌单歌曲 ..."
+			msg = "正在加载歌单歌曲 ..."
 		case d.songsErr != "":
-			msg = " ✕ " + d.songsErr
+			msg = "加载失败：" + d.songsErr
 		case d.plLoading:
-			msg = " ◌ 正在加载推荐歌单 ..."
+			msg = "正在加载推荐歌单 ..."
 		}
 		out = append(out, styleFaint.Render(truncate(msg, innerW)))
 		return fillBody(out, bodyH)

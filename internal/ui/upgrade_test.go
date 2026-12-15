@@ -934,7 +934,7 @@ func TestNowPlayingLyricsCentered(t *testing.T) {
 		if w := styledWidth(line); w != 60 {
 			t.Fatalf("第 %d 行宽 %d，期望 60", i, w)
 		}
-		if strings.Contains(line, "♪") {
+		if strings.Contains(line, "第二句") {
 			active = i
 		}
 	}
@@ -978,13 +978,13 @@ func TestNowPlayingShowsSwapHint(t *testing.T) {
 	swap := "原版本不可播，已自动换到「咪咕音乐」的《天龙八部之宿敌》"
 
 	out := strings.Join(app.nowInfo(songs[0], media.Status{Swap: swap}, 80, 10), "\n")
-	if !strings.Contains(out, "↺") || !strings.Contains(out, "咪咕音乐") {
+	if !strings.Contains(out, "换源 ") || !strings.Contains(out, "咪咕音乐") {
 		t.Fatalf("信息块应展示换源提示：%q", out)
 	}
 
 	// 没有换源时信息块不出现换源行，快捷键统一收在页面底部的条里。
 	plain := strings.Join(app.nowInfo(songs[0], media.Status{}, 80, 10), "\n")
-	if strings.Contains(plain, "↺") {
+	if strings.Contains(plain, "换源") {
 		t.Fatalf("未换源时不应展示换源提示：%q", plain)
 	}
 	if footer := app.nowFooter(80); !strings.Contains(footer, "space 暂停") {
@@ -1001,12 +1001,12 @@ func TestNowProgressFillsWidth(t *testing.T) {
 		if got := styledWidth(line); got != w {
 			t.Fatalf("宽 %d 的进度条实际 %d", w, got)
 		}
-		if !strings.Contains(line, "◉") {
+		if !strings.Contains(line, "●") {
 			t.Fatalf("播放中应有进度头：%q", line)
 		}
 	}
 	done := app.nowProgress(40, media.Status{Position: 120 * time.Second, Duration: 120 * time.Second})
-	if strings.Contains(done, "◉") {
+	if strings.Contains(done, "●") {
 		t.Fatalf("播完后不应还有进度头：%q", done)
 	}
 }
@@ -1023,7 +1023,7 @@ func TestNowPlayingCompactDropsCover(t *testing.T) {
 	if strings.Contains(out, "KUGOU") {
 		t.Fatal("窄屏下不应再放封面")
 	}
-	for _, want := range []string{"◉", songs[0].Title(), "歌词", "测试歌词"} {
+	for _, want := range []string{"●", songs[0].Title(), "歌词", "测试歌词"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("窄屏播放页应包含 %q", want)
 		}
@@ -1068,8 +1068,8 @@ func TestDetailLyricsFollowsPlayback(t *testing.T) {
 	}
 
 	out := app.viewDetail(app.width-2, app.bodyHeight()-2)
-	if !strings.Contains(out, "♪ 第 30 句歌词") {
-		t.Fatalf("当前行应带高亮标记：%q", out)
+	if !strings.Contains(out, styleLyricBand.Render(" 第 30 句歌词 ")) {
+		t.Fatalf("当前行应带高亮底色：%q", out)
 	}
 	if !strings.Contains(out, "跟随中") {
 		t.Fatalf("应提示正在跟随：%q", out)
@@ -1137,8 +1137,8 @@ func TestNowPlayingWideStage(t *testing.T) {
 	}
 
 	out := strings.Join(lines, "\n")
-	if !strings.Contains(out, "♪ 第 21 句歌词") {
-		t.Fatalf("当前行应带高亮标记：%q", out)
+	if !strings.Contains(out, styleLyricBand.Render(" 第 21 句歌词 ")) {
+		t.Fatalf("当前行应带高亮底色：%q", out)
 	}
 	if !strings.Contains(out, "space 暂停") {
 		t.Fatalf("页面底部应有快捷键条：%q", out)
@@ -1262,8 +1262,8 @@ func TestUnfavoriteKeepsListInPlace(t *testing.T) {
 	}
 }
 
-// TestSidebarNavIconsAlign 校验侧边栏各导航项的宽度一致，图标与标题落在同一列，
-// 且选中态与未选中态的图标字形相同（只换颜色，不加粗）。
+// TestSidebarNavIconsAlign 校验侧边栏各导航项的宽度一致，标题落在同一列，
+// 且不再使用图标（统一纯文字，避免终端把符号渲染成彩色 emoji）。
 func TestSidebarNavIconsAlign(t *testing.T) {
 	app := newTestApp(t)
 	const w = 20
@@ -1275,9 +1275,9 @@ func TestSidebarNavIconsAlign(t *testing.T) {
 				t.Fatalf("tab %d (active %d) 行宽 = %d, 期望 %d", i, active, got, w)
 			}
 			plain := ansi.Strip(line)
-			want := " " + tabIcons[i] + "  " + tabTitles[i]
+			want := "  " + tabTitles[i]
 			if i == active {
-				want = "▌" + tabIcons[i] + "  " + tabTitles[i]
+				want = "▌ " + tabTitles[i]
 			}
 			if !strings.HasPrefix(plain, want) {
 				t.Fatalf("tab %d (active %d) 前缀 = %q, 期望 %q", i, active, plain, want)
@@ -1323,7 +1323,7 @@ func TestIdlePlayerBarHasNoDuplicateHints(t *testing.T) {
 	}
 }
 
-// TestPlayerBarTransportGlyphsAreText 校验播放控制不用会被渲染成彩色 emoji 的 ⏮⏸⏭。
+// TestPlayerBarTransportGlyphsAreText 校验播放条与界面不再使用会被渲染成彩色 emoji 的符号图标。
 func TestPlayerBarTransportGlyphsAreText(t *testing.T) {
 	app := newTestApp(t)
 	app.width = 110
@@ -1336,14 +1336,14 @@ func TestPlayerBarTransportGlyphsAreText(t *testing.T) {
 		Volume:   0.7,
 	}
 	bar := app.viewPlayerBar()
-	for _, bad := range []string{"⏮", "⏸", "⏯", "⏭"} {
+	for _, bad := range []string{"⏮", "⏸", "⏯", "⏭", "▶", "◀", "❚", "■", "♪", "♫", "♥", "◆", "★"} {
 		if strings.Contains(bar, bad) {
-			t.Fatalf("播放条不应使用 emoji 字符 %q: %q", bad, bar)
+			t.Fatalf("播放条不应使用符号图标 %q: %q", bad, bar)
 		}
 	}
-	for _, want := range []string{"◀◀", "❚❚", "▶▶"} {
+	for _, want := range []string{"<<", "||", ">>"} {
 		if !strings.Contains(bar, want) {
-			t.Fatalf("播放条应包含文本控制符号 %q: %q", want, bar)
+			t.Fatalf("播放条应包含文本控制符 %q: %q", want, bar)
 		}
 	}
 }

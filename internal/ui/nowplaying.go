@@ -206,7 +206,7 @@ func (a *App) viewNowPlaying(w, h int) string {
 		}
 		inner := maxInt(w-8, 24)
 		lines = append(lines,
-			nowCentered(styleTitlePill.Render("♪ "+truncate(song.Title(), inner-6)), w),
+			nowCentered(styleTitlePill.Render(truncate(song.Title(), inner-6)), w),
 			nowCentered(styleMuted.Render(truncate(song.Singer()+" · 「"+nowAlbum(song)+"」", inner)), w),
 			spaces(w),
 		)
@@ -257,7 +257,7 @@ func nowCentered(s string, w int) string {
 
 // nowHeader 渲染顶栏：标题靠左、返回提示居中、音源与音质靠右。
 func (a *App) nowHeader(song catalog.Song, w int) string {
-	left := " " + styleSectionTitle.Render("♪ 正在播放")
+	left := " " + styleSectionTitle.Render("正在播放")
 
 	meta := song.Badge()
 	if quality := song.QualityLabel(); quality != "" {
@@ -323,7 +323,7 @@ func (a *App) nowInfo(song catalog.Song, st media.Status, width, rows int) []str
 		lines = append(lines, styleFaint.Render(truncate("下一首  "+next.Title()+" · "+next.Singer(), width)))
 	}
 	if st.Swap != "" && rows >= 10 {
-		lines = append(lines, styleFaint.Render(truncate("↺ "+st.Swap, width)))
+		lines = append(lines, styleFaint.Render(truncate("换源 "+st.Swap, width)))
 	}
 
 	for len(lines) < rows {
@@ -355,9 +355,9 @@ func (a *App) nowClockLine(w int, st media.Status) string {
 
 // nowMetaLine 汇总收藏、排名、音量与队列这类次级信息。
 func (a *App) nowMetaLine(song catalog.Song, st media.Status, w int) string {
-	mark := "♡ 未收藏"
+	mark := "未收藏"
 	if a.favorites[song.Key()] {
-		mark = "♥ 已收藏"
+		mark = "已收藏"
 	}
 	if song.Rank > 0 {
 		mark += " · 第 " + strconv.Itoa(song.Rank) + " 名"
@@ -377,7 +377,7 @@ func (a *App) nowCompactInfo(song catalog.Song, st media.Status, w int) []string
 		padStyled(" "+a.nowStateLine(inner, st), w),
 	}
 	if st.Swap != "" {
-		lines = append(lines, padStyled(" "+styleFaint.Render(truncate("↺ "+st.Swap, inner)), w))
+		lines = append(lines, padStyled(" "+styleFaint.Render(truncate("换源 "+st.Swap, inner)), w))
 	}
 	return lines
 }
@@ -397,9 +397,9 @@ func (a *App) nowFooter(w int) string {
 func (a *App) nowFooterHint(w int) string {
 	switch {
 	case w >= 84:
-		return "space 暂停 · n/p 切歌 · ←/→ 或 [/] ±5s · f 收藏 · a 队列 · 拖进度条跳转"
+		return "space 暂停 · n/p 切歌 · 左/右或 [/] ±5s · f 收藏 · a 队列 · 拖进度条跳转"
 	case w >= 52:
-		return "space 暂停 · n/p 切歌 · ←/→ [/] 快退快进"
+		return "space 暂停 · n/p 切歌 · 左/右 [/] 快退快进"
 	default:
 		return "space 暂停 · n/p 切歌"
 	}
@@ -431,21 +431,21 @@ func nowBar(width int, ratio float64, playing bool) string {
 
 // nowStateLine 渲染播放状态；播放中在右端显示百分比与电平条。
 func (a *App) nowStateLine(w int, st media.Status) string {
-	icon, style, text := "▶", stylePlaying, "播放中"
+	style, text := stylePlaying, "播放中"
 	switch st.State {
 	case media.StateIdle:
-		icon, style, text = "·", styleFaint, "未播放 · enter 开始"
+		style, text = styleFaint, "未播放 · enter 开始"
 	case media.StateLoading:
-		icon, style, text = "◌", styleAccent, "加载中"
+		style, text = styleAccent, "加载中"
 		if st.Message != "" {
 			text += " · " + st.Message
 		}
 	case media.StatePaused:
-		icon, style, text = "❚❚", styleAccent, "已暂停 · space 继续"
+		style, text = styleAccent, "已暂停 · space 继续"
 	case media.StateFinished:
-		icon, style, text = "■", styleMuted, "已播完 · n 下一首"
+		style, text = styleMuted, "已播完 · n 下一首"
 	case media.StateError:
-		icon, style, text = "✕", styleError, "播放失败："+st.Message
+		style, text = styleError, "播放失败："+st.Message
 	}
 
 	var right string
@@ -465,7 +465,7 @@ func (a *App) nowStateLine(w int, st media.Status) string {
 	}
 
 	rightW := styledWidth(right)
-	left := style.Render(icon + " " + truncate(text, maxInt(w-rightW-3, 6)))
+	left := style.Render(truncate(text, maxInt(w-rightW-1, 6)))
 	if gap := w - styledWidth(left) - rightW; right != "" && gap > 0 {
 		left += spaces(gap) + right
 	}
@@ -554,7 +554,7 @@ func (a *App) nowLyricRow(text string, idx, active, w int) string {
 	var line string
 	switch {
 	case idx == active:
-		line = styleLyricBand.Render(" ♪ " + text + " ")
+		line = styleLyricBand.Render(" " + text + " ")
 	case active >= 0 && idx < active:
 		line = styleFaint.Render(text)
 	default:

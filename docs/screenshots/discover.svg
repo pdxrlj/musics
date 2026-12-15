@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1428" viewBox="0 0 2400 1428" font-family="'Cascadia Mono','Consolas','Microsoft YaHei',monospace">
 <rect width="100%" height="100%" fill="#0f1116"/>
-<text x="20" y="31" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">♪</text>
-<text x="60" y="31" fill="#b983e7" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">m</text>
-<text x="80" y="31" fill="#c87fdb" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">u</text>
-<text x="100" y="31" fill="#d67bce" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">s</text>
-<text x="120" y="31" fill="#e576c2" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">i</text>
-<text x="140" y="31" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">c</text>
+<text x="20" y="31" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">M</text>
+<text x="40" y="31" fill="#a689f6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">U</text>
+<text x="60" y="31" fill="#b186ed" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">S</text>
+<text x="80" y="31" fill="#bc82e4" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">I</text>
+<text x="100" y="31" fill="#c87fdb" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">C</text>
+<text x="140" y="31" fill="#de79c8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">T</text>
+<text x="160" y="31" fill="#e975bf" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">U</text>
+<text x="180" y="31" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">I</text>
 <text x="380" y="31" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="420" y="31" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▌</text>
 <text x="460" y="31" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">推</text>
@@ -49,9 +51,10 @@
 <text x="380" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">╭</text>
 <text x="420" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="460" y="73" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◆</text>
-<text x="500" y="73" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">分</text>
-<text x="540" y="73" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">类</text>
+<text x="460" y="73" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">分</text>
+<text x="500" y="73" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">类</text>
+<text x="560" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="580" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="600" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="620" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="640" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
@@ -65,9 +68,10 @@
 <text x="800" y="73" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">╮</text>
 <text x="820" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">╭</text>
 <text x="840" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="880" y="73" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">♪</text>
-<text x="920" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
-<text x="960" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
+<text x="880" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
+<text x="920" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
+<text x="980" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="1000" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1020" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1040" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1060" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
@@ -87,10 +91,11 @@
 <text x="1420" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">╮</text>
 <text x="1440" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">╭</text>
 <text x="1460" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="1500" y="73" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">♫</text>
-<text x="1540" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">新</text>
-<text x="1580" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
-<text x="1620" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">榜</text>
+<text x="1500" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">新</text>
+<text x="1540" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
+<text x="1580" y="73" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">榜</text>
+<text x="1640" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="1660" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1680" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1700" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="1720" y="73" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
@@ -133,19 +138,20 @@
 <rect x="1000" y="84" width="20" height="42" fill="#2b5988"/>
 <text x="380" y="115" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="115" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
-<text x="440" y="115" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▪</text>
-<text x="480" y="115" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">推</text>
-<text x="520" y="115" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">荐</text>
-<text x="580" y="115" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="600" y="115" fill="#454b62" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="620" y="115" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="640" y="115" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="660" y="115" fill="#41475e" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="680" y="115" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="700" y="115" fill="#3f455a" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="720" y="115" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="440" y="115" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">推</text>
+<text x="480" y="115" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">荐</text>
+<text x="540" y="115" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="560" y="115" fill="#454b63" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="580" y="115" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="600" y="115" fill="#434960" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="620" y="115" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="640" y="115" fill="#41475d" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="660" y="115" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="680" y="115" fill="#3f455b" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="700" y="115" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="720" y="115" fill="#3d4358" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="740" y="115" fill="#3c4257" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="760" y="115" fill="#3b4156" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="760" y="115" fill="#3b4155" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="780" y="115" fill="#3a4054" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="800" y="115" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="820" y="115" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
@@ -187,12 +193,11 @@
 <text x="380" y="157" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="157" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="420" y="157" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▌</text>
-<text x="460" y="157" fill="#ffffff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◆</text>
-<text x="500" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">抖</text>
-<text x="540" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">音</text>
-<text x="580" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">热</text>
-<text x="620" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">歌</text>
-<text x="660" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">榜</text>
+<text x="460" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">抖</text>
+<text x="500" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">音</text>
+<text x="540" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">热</text>
+<text x="580" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">歌</text>
+<text x="620" y="157" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">榜</text>
 <text x="800" y="157" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="820" y="157" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="860" y="157" fill="#1a385a" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▌</text>
@@ -234,18 +239,16 @@
 <rect x="1000" y="168" width="20" height="42" fill="#316599"/>
 <rect x="1460" y="168" width="880" height="42" fill="#2a2456"/>
 <text x="0" y="199" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▌</text>
-<text x="20" y="199" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">◆</text>
-<text x="80" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">推</text>
-<text x="120" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">荐</text>
+<text x="40" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">推</text>
+<text x="80" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">荐</text>
 <text x="380" y="199" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="199" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
-<text x="440" y="199" fill="#e6e9f2" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">◆</text>
-<text x="480" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">汽</text>
-<text x="520" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">水</text>
-<text x="560" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">推</text>
-<text x="600" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">荐</text>
-<text x="640" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
-<text x="680" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
+<text x="440" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">汽</text>
+<text x="480" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">水</text>
+<text x="520" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">推</text>
+<text x="560" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">荐</text>
+<text x="600" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
+<text x="640" y="199" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
 <text x="800" y="199" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="820" y="199" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="860" y="199" fill="#1a385a" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▌</text>
@@ -270,7 +273,7 @@
 <text x="1460" y="199" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▌</text>
 <text x="1500" y="199" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">»</text>
 <text x="1580" y="199" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">2</text>
-<text x="1620" y="199" fill="#f371b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">♥</text>
+<text x="1620" y="199" fill="#f371b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">*</text>
 <text x="1660" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">稻</text>
 <text x="1700" y="199" fill="#ffffff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">香</text>
 <text x="1960" y="199" fill="#d6cffa" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">周</text>
@@ -293,9 +296,8 @@
 <rect x="960" y="210" width="20" height="42" fill="#2f6193"/>
 <rect x="980" y="210" width="20" height="42" fill="#306498"/>
 <rect x="1000" y="210" width="20" height="42" fill="#32679c"/>
-<text x="20" y="241" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">⌕</text>
-<text x="80" y="241" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">搜</text>
-<text x="120" y="241" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">索</text>
+<text x="40" y="241" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">搜</text>
+<text x="80" y="241" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">索</text>
 <text x="380" y="241" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="241" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="440" y="241" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">每</text>
@@ -349,24 +351,24 @@
 <rect x="980" y="252" width="20" height="42" fill="#793266"/>
 <rect x="1000" y="252" width="20" height="42" fill="#7c3468"/>
 <rect x="1020" y="252" width="400" height="42" fill="#2a2456"/>
-<text x="20" y="283" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">★</text>
-<text x="80" y="283" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">排</text>
-<text x="120" y="283" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">行</text>
+<text x="40" y="283" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">排</text>
+<text x="80" y="283" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">行</text>
 <text x="380" y="283" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="283" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
-<text x="440" y="283" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▪</text>
-<text x="480" y="283" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">曲</text>
-<text x="520" y="283" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">风</text>
-<text x="580" y="283" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="600" y="283" fill="#454b62" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="620" y="283" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="640" y="283" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="660" y="283" fill="#41475e" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="680" y="283" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="700" y="283" fill="#3f455a" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="720" y="283" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="440" y="283" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">曲</text>
+<text x="480" y="283" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">风</text>
+<text x="540" y="283" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="560" y="283" fill="#454b63" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="580" y="283" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="600" y="283" fill="#434960" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="620" y="283" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="640" y="283" fill="#41475d" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="660" y="283" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="680" y="283" fill="#3f455b" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="700" y="283" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="720" y="283" fill="#3d4358" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="740" y="283" fill="#3c4257" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="760" y="283" fill="#3b4156" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="760" y="283" fill="#3b4155" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="780" y="283" fill="#3a4054" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="800" y="283" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="820" y="283" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
@@ -408,9 +410,8 @@
 <rect x="980" y="294" width="20" height="42" fill="#863870"/>
 <rect x="1000" y="294" width="20" height="42" fill="#883971"/>
 <rect x="1020" y="294" width="400" height="42" fill="#2a2456"/>
-<text x="20" y="325" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">◷</text>
-<text x="80" y="325" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">历</text>
-<text x="120" y="325" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">史</text>
+<text x="40" y="325" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">历</text>
+<text x="80" y="325" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">史</text>
 <text x="380" y="325" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="325" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="440" y="325" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">流</text>
@@ -456,9 +457,8 @@
 <rect x="980" y="336" width="20" height="42" fill="#893972"/>
 <rect x="1000" y="336" width="20" height="42" fill="#8e3c76"/>
 <rect x="1020" y="336" width="400" height="42" fill="#2a2456"/>
-<text x="20" y="367" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">♥</text>
-<text x="80" y="367" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">收</text>
-<text x="120" y="367" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">藏</text>
+<text x="40" y="367" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">收</text>
+<text x="80" y="367" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">藏</text>
 <text x="380" y="367" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="367" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="440" y="367" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">华</text>
@@ -849,19 +849,20 @@
 <rect x="1000" y="672" width="20" height="42" fill="#a37938"/>
 <text x="380" y="703" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="703" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
-<text x="440" y="703" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▪</text>
-<text x="480" y="703" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">场</text>
-<text x="520" y="703" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">景</text>
-<text x="580" y="703" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="600" y="703" fill="#454b62" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="620" y="703" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="640" y="703" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="660" y="703" fill="#41475e" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="680" y="703" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="700" y="703" fill="#3f455a" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="720" y="703" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="440" y="703" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">场</text>
+<text x="480" y="703" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">景</text>
+<text x="540" y="703" fill="#464c64" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="560" y="703" fill="#454b63" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="580" y="703" fill="#444a61" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="600" y="703" fill="#434960" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="620" y="703" fill="#42485f" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="640" y="703" fill="#41475d" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="660" y="703" fill="#40465c" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="680" y="703" fill="#3f455b" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="700" y="703" fill="#3e4459" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="720" y="703" fill="#3d4358" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="740" y="703" fill="#3c4257" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<text x="760" y="703" fill="#3b4156" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
+<text x="760" y="703" fill="#3b4155" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="780" y="703" fill="#3a4054" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="800" y="703" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="820" y="703" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
@@ -1078,7 +1079,7 @@
 <text x="60" y="1249" fill="#b186ed" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
 <text x="80" y="1249" fill="#bc82e4" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
 <text x="100" y="1249" fill="#c87fdb" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
-<text x="120" y="1249" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">◉</text>
+<text x="120" y="1249" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">●</text>
 <text x="140" y="1249" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="160" y="1249" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="180" y="1249" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
@@ -1245,7 +1246,7 @@
 <text x="700" y="1333" fill="#cf7dd4" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
 <text x="720" y="1333" fill="#d17cd3" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
 <text x="740" y="1333" fill="#d27cd2" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">━</text>
-<text x="760" y="1333" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">◉</text>
+<text x="760" y="1333" fill="#f472b6" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">●</text>
 <text x="780" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="800" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="820" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
@@ -1327,26 +1328,25 @@
 <text x="2340" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="2360" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
 <text x="2380" y="1333" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">─</text>
-<rect x="460" y="1344" width="120" height="42" fill="#123249"/>
-<text x="20" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▶</text>
-<text x="60" y="1375" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">稻</text>
-<text x="100" y="1375" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">香</text>
-<text x="160" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">·</text>
-<text x="200" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">周</text>
-<text x="240" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">杰</text>
-<text x="280" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">伦</text>
-<text x="360" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">3</text>
-<text x="380" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">2</text>
-<text x="400" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">0</text>
-<text x="420" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">k</text>
-<text x="480" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">酷</text>
-<text x="520" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">狗</text>
-<text x="1080" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◀</text>
-<text x="1100" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◀</text>
-<text x="1160" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">❚</text>
-<text x="1180" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">❚</text>
-<text x="1240" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▶</text>
-<text x="1260" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▶</text>
+<rect x="420" y="1344" width="120" height="42" fill="#123249"/>
+<text x="20" y="1375" fill="#34d399" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">稻</text>
+<text x="60" y="1375" fill="#34d399" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">香</text>
+<text x="120" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">·</text>
+<text x="160" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">周</text>
+<text x="200" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">杰</text>
+<text x="240" y="1375" fill="#9aa3b8" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">伦</text>
+<text x="320" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">3</text>
+<text x="340" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">2</text>
+<text x="360" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">0</text>
+<text x="380" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">k</text>
+<text x="440" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">酷</text>
+<text x="480" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">狗</text>
+<text x="1060" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">&lt;</text>
+<text x="1080" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">&lt;</text>
+<text x="1140" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">|</text>
+<text x="1160" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">|</text>
+<text x="1220" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">&gt;</text>
+<text x="1240" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">&gt;</text>
 <text x="1800" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">0</text>
 <text x="1820" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">1</text>
 <text x="1840" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">:</text>
@@ -1371,45 +1371,46 @@
 <text x="2340" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">7</text>
 <text x="2360" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">0</text>
 <text x="2380" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">%</text>
-<rect x="0" y="1386" width="80" height="42" fill="#222738"/>
-<rect x="220" y="1386" width="100" height="42" fill="#222738"/>
-<rect x="760" y="1386" width="140" height="42" fill="#222738"/>
-<rect x="1040" y="1386" width="60" height="42" fill="#222738"/>
-<rect x="1240" y="1386" width="60" height="42" fill="#222738"/>
-<rect x="1440" y="1386" width="60" height="42" fill="#222738"/>
-<text x="20" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">↑</text>
-<text x="40" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">↓</text>
-<text x="100" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">选</text>
-<text x="140" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">择</text>
-<text x="240" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">←</text>
-<text x="260" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">/</text>
-<text x="280" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">→</text>
-<text x="340" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">切</text>
-<text x="380" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">换</text>
-<text x="440" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">分</text>
-<text x="480" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">类</text>
-<text x="520" y="1417" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
-<text x="540" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
-<text x="580" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
-<text x="620" y="1417" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
-<text x="640" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
-<text x="680" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">曲</text>
-<text x="780" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">e</text>
-<text x="800" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">n</text>
-<text x="820" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">t</text>
+<rect x="0" y="1386" width="100" height="42" fill="#222738"/>
+<rect x="240" y="1386" width="140" height="42" fill="#222738"/>
+<rect x="820" y="1386" width="140" height="42" fill="#222738"/>
+<rect x="1100" y="1386" width="60" height="42" fill="#222738"/>
+<rect x="1300" y="1386" width="60" height="42" fill="#222738"/>
+<rect x="1500" y="1386" width="60" height="42" fill="#222738"/>
+<text x="20" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">j</text>
+<text x="40" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">/</text>
+<text x="60" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">k</text>
+<text x="120" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">选</text>
+<text x="160" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">择</text>
+<text x="260" y="1417" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">左</text>
+<text x="300" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">/</text>
+<text x="320" y="1417" fill="#9b8cff" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">右</text>
+<text x="400" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">切</text>
+<text x="440" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">换</text>
+<text x="500" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">分</text>
+<text x="540" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">类</text>
+<text x="580" y="1417" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
+<text x="600" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
+<text x="640" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">单</text>
+<text x="680" y="1417" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
+<text x="700" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">歌</text>
+<text x="740" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">曲</text>
 <text x="840" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">e</text>
-<text x="860" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">r</text>
-<text x="920" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">播</text>
-<text x="960" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">放</text>
-<text x="1060" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">s</text>
-<text x="1120" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">换</text>
-<text x="1160" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">源</text>
-<text x="1260" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">r</text>
-<text x="1320" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">刷</text>
-<text x="1360" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">新</text>
-<text x="1460" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">?</text>
-<text x="1520" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">帮</text>
-<text x="1560" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">助</text>
+<text x="860" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">n</text>
+<text x="880" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">t</text>
+<text x="900" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">e</text>
+<text x="920" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">r</text>
+<text x="980" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">播</text>
+<text x="1020" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">放</text>
+<text x="1120" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">s</text>
+<text x="1180" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">换</text>
+<text x="1220" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">源</text>
+<text x="1320" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">r</text>
+<text x="1380" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">刷</text>
+<text x="1420" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">新</text>
+<text x="1520" y="1417" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">?</text>
+<text x="1580" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">帮</text>
+<text x="1620" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">助</text>
 <text x="2260" y="1417" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">q</text>
 <text x="2300" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">退</text>
 <text x="2340" y="1417" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">出</text>
