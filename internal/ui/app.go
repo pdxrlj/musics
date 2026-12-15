@@ -83,6 +83,8 @@ type App struct {
 	drag         *dragState        // 正在拖动进度条时的会话状态
 	tabStack     []Tab             // 标签页来路，供 esc 回退
 	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
+	repeatKey    string            // 上一次被接受的列表移动键，用于限制按住时的连发速度
+	repeatAt     time.Time         // 上一次被接受的列表移动键的时间
 	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
@@ -295,6 +297,27 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	return a, next()
 }
 
+// keyRepeatInterval 是按住列表移动键（j/k/↑/↓/翻页）时的最小生效间隔。
+// 系统按键连发通常 30ms 一次，按住一会儿就会从榜单中间直接滑到底部；
+// 限制到约 8 次/秒后按住只会平稳滚动几行，单次按键不受影响。
+const keyRepeatInterval = 120 * time.Millisecond
+
+// isRepeatThrottled 判断这次按键是否属于过快的连发，需要丢弃。
+func (a *App) isRepeatThrottled(key string) bool {
+	switch key {
+	case "up", "down", "j", "k", "pgup", "pgdown":
+	default:
+		return false
+	}
+	now := time.Now()
+	if key == a.repeatKey && now.Sub(a.repeatAt) < keyRepeatInterval {
+		return true
+	}
+	a.repeatKey = key
+	a.repeatAt = now
+	return false
+}
+
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key != "esc" {
@@ -304,6 +327,9 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if key == "ctrl+c" {
 		return a, tea.Quit
+	}
+	if a.isRepeatThrottled(key) {
+		return a, nil
 	}
 	if a.picker.open {
 		return a, a.handlePickerKey(key)

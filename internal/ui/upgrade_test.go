@@ -1353,6 +1353,29 @@ func TestSidebarKeyboardFocus(t *testing.T) {
 	}
 }
 
+// TestListKeyRepeatThrottled 校验按住方向键时连发会被限速，不会一下从榜单头滑到底部。
+func TestListKeyRepeatThrottled(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	app.tab = TabHistory
+	app.history.list.Set(songs)
+
+	down := tea.KeyMsg{Type: tea.KeyDown}
+	app.Update(down)
+	if got := app.history.list.cursor; got != 1 {
+		t.Fatalf("第一次按 ↓ 应下移一行，实际 %d", got)
+	}
+	app.Update(down)
+	if got := app.history.list.cursor; got != 1 {
+		t.Fatalf("120ms 内的连发应被限速丢弃，实际 cursor=%d", got)
+	}
+	time.Sleep(keyRepeatInterval + 20*time.Millisecond)
+	app.Update(down)
+	if got := app.history.list.cursor; got != 2 {
+		t.Fatalf("间隔超过限速后应继续下移，实际 cursor=%d", got)
+	}
+}
+
 // TestStatusHintFollowsOverlayPage 校验二级页/浮层的状态栏提示不会沿用底下的标签页。
 func TestStatusHintFollowsOverlayPage(t *testing.T) {
 	app := newTestApp(t)
