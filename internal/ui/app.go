@@ -307,7 +307,7 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 // 这里把「同键事件间隔很短」识别为按住连发，连发期间每 240ms 才生效一次（约 4 行/秒）；
 // 人手快速连按（间隔通常大于 80ms）不受影响，按一下仍然走一行。
 const (
-	keyRepeatBurstGap  = 80 * time.Millisecond
+	keyRepeatBurstGap  = 55 * time.Millisecond
 	keyRepeatHoldEvery = 240 * time.Millisecond
 )
 
@@ -901,7 +901,7 @@ func (a *App) loadRankSongsCmd(entry model.TopList) tea.Cmd {
 		} else {
 			songs, err = a.cat.TopListSongs(context.Background(), src.ID, entry.ID, 100)
 		}
-		return rankSongsMsg{listName: entry.Name, songs: songs, err: err}
+		return rankSongsMsg{listID: entry.ID, listName: entry.Name, songs: songs, err: err}
 	}
 	// 榜单封面异步取回后，右栏信息头会自动从字符封面换成高清图。
 	if coverCmd := a.loadChartCoverCmd(entry); coverCmd != nil {
@@ -1242,6 +1242,12 @@ func (a *App) onRankLists(msg rankListsMsg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) onRankSongs(msg rankSongsMsg) (tea.Model, tea.Cmd) {
+	// 快速连续切换榜单时，较早发出的请求可能后返回；只接受当前选中榜单的结果。
+	if a.rank.listSel >= 0 && a.rank.listSel < len(a.rank.lists) {
+		if cur := a.rank.lists[a.rank.listSel].ID; cur != msg.listID {
+			return a, nil
+		}
+	}
 	a.rank.loading = false
 	if msg.err != nil {
 		a.setNotice("榜单歌曲加载失败: " + msg.err.Error())

@@ -27,6 +27,7 @@ type rankListsMsg struct {
 
 // rankSongsMsg 榜单歌曲加载完成。
 type rankSongsMsg struct {
+	listID   string
 	listName string
 	songs    []catalog.Song
 	err      error

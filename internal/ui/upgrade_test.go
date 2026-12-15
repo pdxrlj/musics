@@ -1376,6 +1376,24 @@ func TestPlayingSongLoadsCover(t *testing.T) {
 	}
 }
 
+// TestStaleRankSongsIgnored 校验快速切换榜单时，旧榜单迟到的响应不会覆盖当前榜单歌曲。
+func TestStaleRankSongsIgnored(t *testing.T) {
+	app := newTestApp(t)
+	songs := loadSample(app)
+	app.rank.lists = []model.TopList{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}}
+	app.rank.listSel = 1
+	app.rank.songs.Set(nil)
+
+	app.onRankSongs(rankSongsMsg{listID: "a", listName: "A", songs: songs})
+	if app.rank.songs.Len() != 0 {
+		t.Fatalf("过期榜单响应不应覆盖当前列表，实际 %d 首", app.rank.songs.Len())
+	}
+	app.onRankSongs(rankSongsMsg{listID: "b", listName: "B", songs: songs})
+	if app.rank.songs.Len() != len(songs) {
+		t.Fatalf("当前榜单响应应生效，实际 %d 首", app.rank.songs.Len())
+	}
+}
+
 // TestListKeyRepeatThrottled 校验按住方向键的自动连发会被限速，而人手快速连按不受影响。
 func TestListKeyRepeatThrottled(t *testing.T) {
 	app := newTestApp(t)
@@ -1394,8 +1412,8 @@ func TestListKeyRepeatThrottled(t *testing.T) {
 	if got := app.history.list.cursor; got != 1 {
 		t.Fatalf("按住连发应被限速丢弃，实际 cursor=%d", got)
 	}
-	// 人手快速连按（间隔 90ms，大于连发判定阈值 80ms）不应被限速。
-	time.Sleep(90 * time.Millisecond)
+	// 人手快速连按（间隔 70ms，大于连发判定阈值 55ms）不应被限速。
+	time.Sleep(70 * time.Millisecond)
 	app.Update(down)
 	if got := app.history.list.cursor; got != 2 {
 		t.Fatalf("人手快速连按应生效，实际 cursor=%d", got)
