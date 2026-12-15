@@ -64,6 +64,7 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return a, nil
 	}
+	a.navFocus = false
 
 	// 来源浮层在最上层：点选项直接确认，点别处关闭。
 	if a.picker.open {

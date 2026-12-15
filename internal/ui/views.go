@@ -166,9 +166,18 @@ func (a *App) viewSidebar(w, h int) []string {
 	lines = append(lines, padStyled(" "+gradientText("MUSIC TUI", rgbViolet, rgbPink), w))
 	lines = append(lines, padStyled(" "+styleFaint.Render("terminal player"), w))
 	lines = append(lines, padStyled("", w))
-	lines = append(lines, padStyled(" "+styleFaint.Render("NAV"), w))
+	if a.navFocus {
+		lines = append(lines, padStyled(" "+styleAccent.Render("NAV · 焦点"), w))
+	} else {
+		lines = append(lines, padStyled(" "+styleFaint.Render("NAV"), w))
+	}
 	for i := range tabTitles {
 		lines = append(lines, a.sidebarNavLine(i, w))
+	}
+	if a.navFocus {
+		lines = append(lines, padStyled(" "+styleAccent.Render(truncate("j/k 切页 · 右进入", w-2)), w))
+	} else {
+		lines = append(lines, padStyled(" "+styleFaint.Render(truncate("1-5 / tab 切页", w-2)), w))
 	}
 
 	bottom := a.sidebarBottom(w)
@@ -197,7 +206,11 @@ func (a *App) sidebarNavLine(i, w int) string {
 		label := styleSelected.Render(padRight(" "+title, w-2))
 		return styleAccent.Render("▌") + label + " "
 	}
-	return "  " + styleMuted.Render(padRight(title, nameW)) + " "
+	fg := styleMuted
+	if a.navFocus {
+		fg = styleText
+	}
+	return "  " + fg.Render(padRight(title, nameW)) + " "
 }
 
 // sidebarBottom 生成侧边栏底部的「正在播放」卡片与队列信息。
@@ -883,6 +896,9 @@ func (a *App) viewStatusBar() string {
 
 // statusHint 根据终端宽度与当前页面给出底部快捷键提示。
 func (a *App) statusHint() string {
+	if a.navFocus {
+		return keyHints("j/k", "切换页面", "右/enter", "进入内容", "esc", "退出侧栏")
+	}
 	if a.picker.open {
 		if a.width < 60 {
 			return keyHints("j/k", "选择", "enter", "确定", "esc", "取消")
@@ -960,9 +976,9 @@ func (a *App) statusHint() string {
 
 func (a *App) viewHelp(w, h int) string {
 	entries := [][2]string{
-		{"1 ~ 5", "切换 推荐 / 搜索 / 排行 / 历史 / 收藏"},
+		{"1 ~ 5", "切换 推荐 / 搜索 / 排行 / 历史 / 收藏；侧栏焦点下 j/k 也能切换"},
 		{"tab, shift+tab", "循环切换标签页"},
-		{"左 / 右", "推荐页切换 分类 / 歌单 / 歌曲；其它页快退快进 5 秒"},
+		{"左 / 右", "推荐/排行页切换栏；左边缘再按左进入侧栏，右/enter 回到内容"},
 		{"/", "聚焦搜索框"},
 		{"enter", "播放选中歌曲（推荐页里逐栏进入）"},
 		{"i / v", "歌曲详情（高清封面 + 信息卡 + 歌词） / 正在播放（全屏封面 + 跟随歌词）"},
@@ -972,7 +988,7 @@ func (a *App) viewHelp(w, h int) string {
 		{"a", "把选中歌曲加入播放队列"},
 		{"space", "暂停 / 继续"},
 		{"n / p", "下一首 / 上一首"},
-		{"[ / ]", "后退 / 前进 5 秒"},
+		{"h / l, [ / ]", "后退 / 前进 5 秒"},
 		{"- / =", "音量 -5% / +5%"},
 		{"f", "收藏 / 取消收藏"},
 		{"d", "删除历史 / 取消收藏"},

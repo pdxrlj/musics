@@ -1286,6 +1286,73 @@ func TestSidebarNavIconsAlign(t *testing.T) {
 	}
 }
 
+// TestSidebarKeyboardFocus 校验左侧导航栏可以用键盘控制：
+// 左方向键把焦点移入侧栏，j/k（或上下、tab）切换页面，右/enter/esc 回到内容区。
+func TestSidebarKeyboardFocus(t *testing.T) {
+	app := newTestApp(t)
+	app.tab = TabDiscover
+	app.discover.focus = 0
+
+	if !strings.Contains(app.View(), "1-5 / tab 切页") {
+		t.Fatal("侧栏应提示可用 1-5 / tab 切换页面")
+	}
+
+	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if !app.navFocus {
+		t.Fatal("推荐页左栏按左方向键应把焦点移入侧栏")
+	}
+	if !strings.Contains(app.View(), "j/k 切页") {
+		t.Fatal("侧栏获得焦点后应显示切换提示")
+	}
+
+	app.Update(runeKey('j'))
+	if app.tab != TabSearch || !app.navFocus {
+		t.Fatalf("侧栏焦点下按 j 应切到搜索页并保持焦点，实际 tab=%v focus=%v", app.tab, app.navFocus)
+	}
+	app.Update(runeKey('k'))
+	if app.tab != TabDiscover || !app.navFocus {
+		t.Fatalf("侧栏焦点下按 k 应切回推荐页并保持焦点，实际 tab=%v focus=%v", app.tab, app.navFocus)
+	}
+
+	app.Update(tea.KeyMsg{Type: tea.KeyRight})
+	if app.navFocus {
+		t.Fatal("按右方向键应退出侧栏焦点")
+	}
+
+	// 推荐页在歌单栏按左方向键只左移一栏，不应抢焦点。
+	app.discover.focus = 1
+	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if app.navFocus || app.discover.focus != 0 {
+		t.Fatalf("歌单栏按左应回到分类栏，实际 focus=%d navFocus=%v", app.discover.focus, app.navFocus)
+	}
+
+	// 历史页左方向键进入侧栏，esc 退出焦点而不退出程序。
+	app.tab = TabHistory
+	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if !app.navFocus {
+		t.Fatal("历史页按左方向键应聚焦侧栏")
+	}
+	app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if app.navFocus {
+		t.Fatal("侧栏焦点下按 esc 应退出焦点")
+	}
+
+	// 数字键直接跳页，并保持侧栏焦点。
+	app.tab = TabDiscover
+	app.discover.focus = 0
+	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	app.Update(runeKey('3'))
+	if app.tab != TabRank || !app.navFocus {
+		t.Fatalf("侧栏焦点下按 3 应跳到排行页并保持焦点，实际 tab=%v focus=%v", app.tab, app.navFocus)
+	}
+
+	// 非导航按键先退出焦点再按常规逻辑处理。
+	app.Update(runeKey('s'))
+	if app.navFocus || !app.picker.open {
+		t.Fatalf("侧栏焦点下按 s 应退出焦点并打开来源选择，实际 navFocus=%v picker=%v", app.navFocus, app.picker.open)
+	}
+}
+
 // TestStatusHintFollowsOverlayPage 校验二级页/浮层的状态栏提示不会沿用底下的标签页。
 func TestStatusHintFollowsOverlayPage(t *testing.T) {
 	app := newTestApp(t)

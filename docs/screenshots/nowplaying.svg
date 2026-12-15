@@ -510,6 +510,15 @@
 <rect x="1040" y="378" width="20" height="42" fill="#31659a"/>
 <rect x="1060" y="378" width="20" height="42" fill="#32669b"/>
 <rect x="1080" y="378" width="20" height="42" fill="#32689d"/>
+<text x="20" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">1</text>
+<text x="40" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">-</text>
+<text x="60" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">5</text>
+<text x="100" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
+<text x="140" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">t</text>
+<text x="160" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">a</text>
+<text x="180" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">b</text>
+<text x="220" y="409" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">切</text>
+<text x="260" y="409" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">页</text>
 <text x="380" y="409" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="680" y="409" fill="#527aa3" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="700" y="409" fill="#1a3758" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">▌</text>

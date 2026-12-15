@@ -511,6 +511,15 @@
 <rect x="980" y="378" width="20" height="42" fill="#8b3a74"/>
 <rect x="1000" y="378" width="20" height="42" fill="#8f3c76"/>
 <rect x="1020" y="378" width="400" height="42" fill="#2a2456"/>
+<text x="20" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">1</text>
+<text x="40" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">-</text>
+<text x="60" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">5</text>
+<text x="100" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">/</text>
+<text x="140" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">t</text>
+<text x="160" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">a</text>
+<text x="180" y="409" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">b</text>
+<text x="220" y="409" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">切</text>
+<text x="260" y="409" fill="#636b82" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">页</text>
 <text x="380" y="409" fill="#2b3044" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="400" y="409" fill="#5b4bb8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">│</text>
 <text x="440" y="409" fill="#e6e9f2" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">欧</text>

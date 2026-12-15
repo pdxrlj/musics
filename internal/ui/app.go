@@ -82,6 +82,7 @@ type App struct {
 	kittyB64     map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
 	drag         *dragState        // 正在拖动进度条时的会话状态
 	tabStack     []Tab             // 标签页来路，供 esc 回退
+	navFocus     bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
 	escAt        time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
@@ -330,6 +331,13 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.tab == TabSearch && a.search.focus {
 		return a.handleSearchInput(key, msg)
 	}
+	if a.navFocus {
+		if handled, cmd := a.handleNavFocusKey(key); handled {
+			return a, cmd
+		}
+		// 其它按键先退出侧栏焦点，再按常规逻辑处理。
+		a.navFocus = false
+	}
 
 	switch key {
 	case "q":
@@ -410,6 +418,27 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		a.openSourcePicker()
 	case "left":
+		if a.sidebarWidth() > 0 {
+			switch a.tab {
+			case TabDiscover:
+				if a.discover.focus == 0 {
+					a.navFocus = true
+					return a, nil
+				}
+				return a, a.discoverMoveFocus(-1)
+			case TabRank:
+				if a.rank.focus == 0 {
+					a.navFocus = true
+					return a, nil
+				}
+				a.rank.focus = 0
+				return a, nil
+			default:
+				// 搜索 / 历史 / 收藏页：左方向键把焦点移到左侧导航栏。
+				a.navFocus = true
+				return a, nil
+			}
+		}
 		if a.tab == TabDiscover {
 			return a, a.discoverMoveFocus(-1)
 		}
@@ -427,8 +456,38 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			a.seekBy(5 * time.Second)
 		}
+	case "h":
+		a.seekBy(-5 * time.Second)
+	case "l":
+		a.seekBy(5 * time.Second)
 	}
 	return a, nil
+}
+
+// handleNavFocusKey 处理侧栏焦点下的按键：j/k 或上下循环切换页面，
+// 右方向键 / enter / esc 回到内容区，数字键直接跳页。
+func (a *App) handleNavFocusKey(key string) (bool, tea.Cmd) {
+	switch key {
+	case "up", "k", "shift+tab":
+		return true, a.navStep(-1)
+	case "down", "j", "tab":
+		return true, a.navStep(1)
+	case "left":
+		return true, nil
+	case "right", "enter", "esc":
+		a.navFocus = false
+		return true, nil
+	case "1", "2", "3", "4", "5":
+		return true, a.switchTab(Tab(int(key[0] - '1')))
+	}
+	return false, nil
+}
+
+// navStep 在侧栏焦点下切换到相邻页面，并保持焦点留在侧栏。
+func (a *App) navStep(dir int) tea.Cmd {
+	n := len(tabTitles)
+	a.navFocus = true
+	return a.switchTab(Tab((int(a.tab) + dir + n) % n))
 }
 
 func (a *App) handleSearchInput(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
