@@ -192,6 +192,7 @@ func (a *App) viewNowPlaying(w, h int) string {
 		a.nowBar = barHit{row: oy + len(lines) - 1, x0: ox + (w-barW)/2, x1: ox + (w+barW)/2}
 		lines = append(lines, nowCentered(a.nowClockLine(barW, st), w))
 		lines = append(lines, nowCentered(a.nowStateLine(barW, st), w))
+		lines = append(lines, nowCentered(renderSpectrumBar(st.Spectrum, barW, playing), w))
 	} else {
 		stageH := nowStageH(h)
 		if stageH > 0 {
@@ -213,7 +214,7 @@ func (a *App) viewNowPlaying(w, h int) string {
 		lines = append(lines, nowCentered(a.nowClockLine(barW, st), w))
 		lines = append(lines,
 			padStyled(a.nowStateLine(w, st), w),
-			nowCentered(renderSpectrumBar(a.anim, barW, 1, playing), w),
+			nowCentered(renderSpectrumBar(st.Spectrum, barW, playing), w),
 			padStyled(a.nowMetaLine(song, st, w), w),
 		)
 	}
@@ -449,7 +450,7 @@ func (a *App) nowStateLine(w int, st media.Status) string {
 			parts = append(parts, styleFaint.Render(strconv.Itoa(pct)+"%"))
 		}
 		if st.State == media.StatePlaying {
-			parts = append([]string{styleBarOn.Render(eqFrame(a.anim))}, parts...)
+			parts = append([]string{miniSpectrum(st.Spectrum, 7, true)}, parts...)
 		}
 		right = strings.Join(parts, "  ")
 	case media.StateError:
@@ -588,17 +589,6 @@ func (a *App) queueNext() (catalog.Song, bool) {
 		return catalog.Song{}, false
 	}
 	return songs[(a.queue.Index()+1)%len(songs)], true
-}
-
-// eqFrame 返回一个随 tick 跳动的电平图案。
-func eqFrame(anim int) string {
-	frames := []string{
-		"▂▄▆▇▆▄▂",
-		"▄▆▇█▇▆▄",
-		"▆▇█▇█▇▆",
-		"▃▅▇█▇▅▃",
-	}
-	return frames[anim%len(frames)]
 }
 
 // ---- LRC 时间轴 ----

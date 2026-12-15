@@ -58,17 +58,28 @@ func TestVisualStageAnimatesWhenPlaying(t *testing.T) {
 	}
 }
 
-// TestSpectrumBarWidth 校验频谱行宽正确，播放时随帧跳动、暂停时定格。
+// TestSpectrumBarWidth 校验频谱行宽正确、暂停时是静止底线、数据变化时画面随之变化。
 func TestSpectrumBarWidth(t *testing.T) {
-	bar := renderSpectrumBar(5, 40, 1, true)
+	spec := make([]float64, media.SpectrumBands)
+	for i := range spec {
+		spec[i] = 0.2 + 0.02*float64(i)
+	}
+	bar := renderSpectrumBar(spec, 40, true)
 	if w := styledWidth(bar); w != 40 {
 		t.Fatalf("频谱行宽 %d，期望 40", w)
 	}
-	if renderSpectrumBar(5, 40, 1, false) != renderSpectrumBar(9, 40, 1, false) {
-		t.Fatal("暂停时频谱应定格")
+	if renderSpectrumBar(spec, 40, false) != renderSpectrumBar(nil, 40, false) {
+		t.Fatal("暂停时频谱应画静止底线，与数据无关")
 	}
-	if renderSpectrumBar(5, 40, 1, true) == renderSpectrumBar(6, 40, 1, true) {
-		t.Fatal("播放时频谱应随帧跳动")
+	other := make([]float64, len(spec))
+	for i := range other {
+		other[i] = 0.9
+	}
+	if renderSpectrumBar(spec, 40, true) == renderSpectrumBar(other, 40, true) {
+		t.Fatal("不同频谱数据应画出不同的频谱")
+	}
+	if got := styledWidth(miniSpectrum(spec, 7, true)); got != 7 {
+		t.Fatalf("迷你频谱宽 %d，期望 7", got)
 	}
 }
 

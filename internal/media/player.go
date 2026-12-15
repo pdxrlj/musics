@@ -51,9 +51,10 @@ type Status struct {
 	Position time.Duration
 	Duration time.Duration
 	Volume   float64
-	Engine   string // 实际解码器：MP3 / FLAC ...
-	Message  string // 加载中/出错时的描述
-	Swap     string // 原版本不可播、自动换用其它版本时的说明
+	Engine   string    // 实际解码器：MP3 / FLAC ...
+	Message  string    // 加载中/出错时的描述
+	Swap     string    // 原版本不可播、自动换用其它版本时的说明
+	Spectrum []float64 // 实时频谱能量（低频→高频，0~1，长度 SpectrumBands）
 }
 
 // Resolver 把歌曲解析成可直接下载的音频地址。
@@ -101,6 +102,7 @@ type Player struct {
 	seeker beep.StreamSeekCloser
 	ctrl   *beep.Ctrl
 	vol    *effects.Volume
+	tap    *spectrumTap
 	tail   beep.Streamer
 	rate   beep.SampleRate
 	total  int
@@ -123,7 +125,7 @@ func (p *Player) Play(ctx context.Context, song catalog.Song) {
 
 	p.mu.Lock()
 	prev := p.seeker
-	p.seeker, p.ctrl, p.vol, p.tail = nil, nil, nil, nil
+	p.seeker, p.ctrl, p.vol, p.tap, p.tail = nil, nil, nil, nil, nil
 	p.state = StateLoading
 	p.song = &song
 	p.message = "1/4 解析播放地址"
@@ -198,13 +200,15 @@ func (p *Player) start(gen int, file audioFile) {
 	ctrl := &beep.Ctrl{Streamer: chain}
 	volume := p.Volume()
 	vol := &effects.Volume{Streamer: ctrl, Base: 2, Volume: gain(volume), Silent: volume <= 0}
-	tail := &endWatcher{Streamer: vol, onEnd: func() { go p.finish(gen) }}
+	// 旁路采样：放在音量与暂停控制之后，反映实际听到的音频能量。
+	tap := &spectrumTap{Streamer: vol, an: newSpectrumAnalyzer(int(speakerSampleRate))}
+	tail := &endWatcher{Streamer: tap, onEnd: func() { go p.finish(gen) }}
 
 	speaker.Clear()
 	speaker.Play(tail)
 
 	p.mu.Lock()
-	p.seeker, p.ctrl, p.vol, p.tail = streamer, ctrl, vol, tail
+	p.seeker, p.ctrl, p.vol, p.tap, p.tail = streamer, ctrl, vol, tap, tail
 	p.rate = format.SampleRate
 	p.total = streamer.Len()
 	p.state = StatePlaying
@@ -312,7 +316,7 @@ func (p *Player) Volume() float64 {
 func (p *Player) Stop() {
 	p.mu.Lock()
 	seeker := p.seeker
-	p.seeker, p.ctrl, p.vol, p.tail = nil, nil, nil, nil
+	p.seeker, p.ctrl, p.vol, p.tap, p.tail = nil, nil, nil, nil, nil
 	p.state = StateIdle
 	p.song = nil
 	p.message = ""
@@ -345,10 +349,14 @@ func (p *Player) Status() Status {
 		Swap:    p.swap,
 	}
 	seeker, rate, total := p.seeker, p.rate, p.total
+	tap := p.tap
 	p.mu.RUnlock()
 
 	if rate > 0 && total > 0 {
 		st.Duration = time.Duration(float64(total) / float64(rate) * float64(time.Second))
+	}
+	if tap != nil && (st.State == StatePlaying || st.State == StatePaused) {
+		st.Spectrum = tap.an.Snapshot()
 	}
 	if seeker == nil || rate == 0 {
 		return st
@@ -374,6 +382,7 @@ func (p *Player) finish(gen int) {
 		return
 	}
 	p.state = StateFinished
+	p.tap = nil
 }
 
 func (p *Player) setMessage(gen int, msg string) {

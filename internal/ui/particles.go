@@ -48,15 +48,6 @@ func hsvRGB(h, s, v float64) (uint8, uint8, uint8) {
 	return uint8((r + m) * 255), uint8((g + m) * 255), uint8((b + m) * 255)
 }
 
-// hash2 把 (frame, col) 打散成伪随机数，频谱条用它免状态地跳动。
-func hash2(a, b int) float64 {
-	n := uint32(a)*2654435761 + uint32(b)*1597334677
-	n ^= n >> 15
-	n *= 0x2c1b3c6d
-	n ^= n >> 12
-	return float64(n%1000) / 1000
-}
-
 // stageCell 是视觉区里的一个字符格：上下两个半块像素，或一个粒子字符。
 type stageCell struct {
 	top, bottom [3]float64 // 0~255 的颜色
@@ -237,28 +228,96 @@ func visualBox(frame, w, h int, playing bool, hueSeed float64) []string {
 	return lines
 }
 
-// renderSpectrumBar 画一行伪频谱：height 列电平条，播放中随帧跳动，
-// 暂停/未播放时定格成一条静止的淡线。
-func renderSpectrumBar(frame, width, height int, playing bool) string {
-	if width < 4 || height < 1 {
+// spectrumGlyphs 是单行频谱的 8 级方块字符（1/8 到 8/8 高度）。
+var spectrumGlyphs = []rune("▁▂▃▄▅▆▇█")
+
+// spectrumColor 返回频谱某一列的颜色：按频率位置沿 青 → 紫 → 玫红 的极光渐变，
+// 能量越低越暗，高能量时向白色提亮，让频谱看起来有层次。
+func spectrumColor(t, level float64) rgb {
+	t = clampFloat(t, 0, 1)
+	level = clampFloat(level, 0, 1)
+	base := rampAt(t, []rgb{rgbCyan, rgbViolet, rgbPink})
+	c := lerpRGB(rgbDim, base, 0.28+0.72*level)
+	if level > 0.82 {
+		c = lerpRGB(c, rgb{255, 255, 255}, (level-0.82)/0.18*0.35)
+	}
+	return c
+}
+
+// renderSpectrumBar 用真实音频频谱画一行频谱：把 SpectrumBands 个对数频带
+// 插值到 width 列，每列按能量选 ▁~█ 方块并沿频率渐变着色。
+// 暂停或还没有频谱数据时画一条静止的暗色底线。
+func renderSpectrumBar(spec []float64, width int, playing bool) string {
+	if width < 4 {
 		return ""
 	}
-	if !playing {
+	if !playing || len(spec) == 0 {
 		return styleFaint.Render(strings.Repeat("▁", width))
 	}
-	steps := []rune("▁▂▃▄▅▆▇█")
 	var sb strings.Builder
 	sb.Grow(width * 24)
 	for c := 0; c < width; c++ {
-		// 两列错开再取平均，波形不会跳得过于随机。
-		a := hash2(frame, c)
-		b := hash2(frame, c+1)
-		level := (a*0.6 + b*0.4) * (0.55 + 0.45*sinTable[(frame*6+c*9)&255])
-		idx := clampInt(int(level*float64(len(steps))), 0, len(steps)-1)
-		hue := 250 + 70*float64(c)/float64(width)
-		r, g, bl := hsvRGB(hue, 0.75, 0.45+0.5*float64(idx)/float64(len(steps)-1))
-		sb.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm%c", r, g, bl, steps[idx]))
+		pos := 0.0
+		if width > 1 {
+			pos = float64(c) * float64(len(spec)-1) / float64(width-1)
+		}
+		i0 := int(pos)
+		if i0 > len(spec)-2 {
+			i0 = len(spec) - 2
+		}
+		if i0 < 0 {
+			i0 = 0
+		}
+		level := spec[i0]
+		if i0+1 < len(spec) {
+			frac := pos - float64(i0)
+			level = spec[i0]*(1-frac) + spec[i0+1]*frac
+		}
+		level = clampFloat(level, 0, 1)
+		idx := clampInt(int(level*float64(len(spectrumGlyphs))), 0, len(spectrumGlyphs)-1)
+		t := 0.0
+		if width > 1 {
+			t = float64(c) / float64(width-1)
+		}
+		sb.WriteString(fgSeq(spectrumColor(t, level), string(spectrumGlyphs[idx])))
 	}
-	sb.WriteString("\x1b[0m")
+	return sb.String()
+}
+
+// miniSpectrum 画 width 列的迷你频谱（播放状态行右侧），同样使用真实频谱数据：
+// 把频带按列聚成 width 组取组内峰值，低能量列暗、高能量列亮。
+func miniSpectrum(spec []float64, width int, playing bool) string {
+	if width < 1 {
+		return ""
+	}
+	if !playing || len(spec) == 0 {
+		return styleFaint.Render(strings.Repeat("▁", width))
+	}
+	var sb strings.Builder
+	sb.Grow(width * 24)
+	n := len(spec)
+	for c := 0; c < width; c++ {
+		lo := c * n / width
+		hi := (c + 1) * n / width
+		if hi <= lo {
+			hi = lo + 1
+		}
+		if hi > n {
+			hi = n
+		}
+		level := 0.0
+		for i := lo; i < hi; i++ {
+			if spec[i] > level {
+				level = spec[i]
+			}
+		}
+		level = clampFloat(level, 0, 1)
+		idx := clampInt(int(level*float64(len(spectrumGlyphs))), 0, len(spectrumGlyphs)-1)
+		t := 0.0
+		if width > 1 {
+			t = float64(c) / float64(width-1)
+		}
+		sb.WriteString(fgSeq(spectrumColor(t, level), string(spectrumGlyphs[idx])))
+	}
 	return sb.String()
 }
