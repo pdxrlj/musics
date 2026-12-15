@@ -219,7 +219,6 @@ func (a *App) sidebarBottom(w int) []string {
 		lines = append(lines,
 			padStyled(" "+styleFaint.Render("NOW PLAYING"), w),
 			padStyled(" "+styleFaint.Render(truncate("♪ 未在播放", w-2)), w),
-			padStyled(" "+styleFaint.Render(truncate("enter 播放选中歌曲", w-2)), w),
 		)
 	} else {
 		song := *st.Song
@@ -782,11 +781,12 @@ func (a *App) viewPlayerBar() string {
 
 	// 第二行：控制条。
 	if st.Song == nil {
+		// 空闲时只保留状态与音量，快捷键提示统一交给最底部状态栏，避免两行重复。
 		left := " " + styleMuted.Render("♪ 未在播放")
-		hint := keyHints("enter", "播放", "v", "播放页", "i", "详情", "3", "排行榜", "?", "帮助")
+		right := volumeMeter(st.Volume) + " " + styleMuted.Render(fmt.Sprintf("%3.0f%%", st.Volume*100))
 		mid := left
-		if gap := w - styledWidth(left) - styledWidth(hint) - 1; gap > 0 {
-			mid = left + spaces(gap) + hint
+		if gap := w - styledWidth(left) - styledWidth(right) - 1; gap > 0 {
+			mid = left + spaces(gap) + right
 		}
 		return progress + "\n" + padStyled(mid, w)
 	}
@@ -819,10 +819,14 @@ func (a *App) viewPlayerBar() string {
 		styleMuted.Render(fmt.Sprintf("%3.0f%%", st.Volume*100))
 	rightLite := styleMuted.Render(clockText)
 
-	// 中间：传输控制。
-	controls := styleAccent.Render("⏮") + "  " +
-		iconStyle.Render(map[bool]string{true: "⏸", false: "⏯"}[st.State == media.StatePlaying]) +
-		"  " + styleAccent.Render("⏭")
+	// 中间：传输控制。用普通几何符号而不是 ⏮⏸⏭，避免被终端当成彩色 emoji 渲染。
+	pauseIcon := "▶"
+	if st.State == media.StatePlaying {
+		pauseIcon = "❚❚"
+	}
+	controls := styleAccent.Render("◀◀") + "  " +
+		iconStyle.Render(pauseIcon) +
+		"  " + styleAccent.Render("▶▶")
 
 	line := ""
 	switch {
@@ -891,6 +895,12 @@ func (a *App) viewStatusBar() string {
 
 // statusHint 根据终端宽度与当前页面给出底部快捷键提示。
 func (a *App) statusHint() string {
+	if a.picker.open {
+		if a.width < 60 {
+			return keyHints("↑↓", "选择", "enter", "确定", "esc", "取消")
+		}
+		return keyHints("↑↓", "选择来源", "enter", "确定", "esc", "取消")
+	}
 	if a.now.open {
 		switch {
 		case a.width < 60:
@@ -900,6 +910,22 @@ func (a *App) statusHint() string {
 		default:
 			return keyHints("space", "暂停/继续", "n/p", "切歌", "[/]", "快退/快进 5s", "+/-", "音量", "f", "收藏", "esc", "返回")
 		}
+	}
+	if a.detail.open {
+		switch {
+		case a.width < 60:
+			return keyHints("esc", "返回", "enter", "播放")
+		case a.width < 96:
+			return keyHints("j/k", "滚动歌词", "enter", "播放", "f", "收藏", "esc", "返回")
+		default:
+			return keyHints("j/k", "滚动歌词", "g/G", "首尾", "enter", "播放", "f", "收藏", "esc", "返回")
+		}
+	}
+	if a.showError {
+		return keyHints("esc", "关闭")
+	}
+	if a.showHelp {
+		return keyHints("? / esc", "关闭帮助")
 	}
 	if a.tab == TabDiscover {
 		switch {

@@ -1225,9 +1225,12 @@
 <text x="420" y="1375" fill="#636b82" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">k</text>
 <text x="480" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">酷</text>
 <text x="520" y="1375" fill="#7dd3fc" textLength="40" lengthAdjust="spacingAndGlyphs" font-size="33">狗</text>
-<text x="1120" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">⏮</text>
-<text x="1180" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">⏸</text>
-<text x="1240" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">⏭</text>
+<text x="1080" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◀</text>
+<text x="1100" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">◀</text>
+<text x="1160" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">❚</text>
+<text x="1180" y="1375" fill="#34d399" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">❚</text>
+<text x="1240" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▶</text>
+<text x="1260" y="1375" fill="#9b8cff" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33" font-weight="700">▶</text>
 <text x="1800" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">0</text>
 <text x="1820" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">1</text>
 <text x="1840" y="1375" fill="#9aa3b8" textLength="20" lengthAdjust="spacingAndGlyphs" font-size="33">:</text>

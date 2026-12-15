@@ -1285,3 +1285,65 @@ func TestSidebarNavIconsAlign(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusHintFollowsOverlayPage 校验二级页/浮层的状态栏提示不会沿用底下的标签页。
+func TestStatusHintFollowsOverlayPage(t *testing.T) {
+	app := newTestApp(t)
+	app.width = 110
+	app.tab = TabDiscover
+	app.detail.open = true
+	if got := app.statusHint(); !strings.Contains(got, "滚动歌词") {
+		t.Fatalf("详情页状态栏应显示歌词操作提示，实际 %q", got)
+	}
+	app.detail.open = false
+	app.picker.open = true
+	if got := app.statusHint(); !strings.Contains(got, "选择来源") {
+		t.Fatalf("来源选择器状态栏应显示选择提示，实际 %q", got)
+	}
+	app.picker.open = false
+	app.showHelp = true
+	if got := app.statusHint(); !strings.Contains(got, "关闭帮助") {
+		t.Fatalf("帮助页状态栏应显示关闭提示，实际 %q", got)
+	}
+}
+
+// TestIdlePlayerBarHasNoDuplicateHints 校验空闲播放条只保留状态与音量，不再重复状态栏快捷键。
+func TestIdlePlayerBarHasNoDuplicateHints(t *testing.T) {
+	app := newTestApp(t)
+	app.width = 110
+	lines := strings.Split(app.viewPlayerBar(), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("播放条应有两行，实际 %d", len(lines))
+	}
+	if strings.Contains(lines[1], "播放页") || strings.Contains(lines[1], "排行榜") {
+		t.Fatalf("空闲播放条不应重复快捷键提示: %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "未在播放") || !strings.Contains(lines[1], "%") {
+		t.Fatalf("空闲播放条应显示状态与音量: %q", lines[1])
+	}
+}
+
+// TestPlayerBarTransportGlyphsAreText 校验播放控制不用会被渲染成彩色 emoji 的 ⏮⏸⏭。
+func TestPlayerBarTransportGlyphsAreText(t *testing.T) {
+	app := newTestApp(t)
+	app.width = 110
+	songs := loadSample(app)
+	app.status = media.Status{
+		State:    media.StatePlaying,
+		Song:     &songs[0],
+		Position: 30 * time.Second,
+		Duration: 269 * time.Second,
+		Volume:   0.7,
+	}
+	bar := app.viewPlayerBar()
+	for _, bad := range []string{"⏮", "⏸", "⏯", "⏭"} {
+		if strings.Contains(bar, bad) {
+			t.Fatalf("播放条不应使用 emoji 字符 %q: %q", bad, bar)
+		}
+	}
+	for _, want := range []string{"◀◀", "❚❚", "▶▶"} {
+		if !strings.Contains(bar, want) {
+			t.Fatalf("播放条应包含文本控制符号 %q: %q", want, bar)
+		}
+	}
+}
