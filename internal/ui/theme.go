@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -135,7 +136,7 @@ func gradientText(s string, stops ...rgb) string {
 	var sb strings.Builder
 	col := 0
 	for _, r := range s {
-		rw := ansi.StringWidth(string(r))
+		rw := runeWidth(r)
 		t := 0.0
 		if w > 1 {
 			t = float64(col) / float64(w-1)
@@ -367,11 +368,93 @@ func sourceBadgePill(sourceID, badge string, w int) string {
 
 // ---- 文本宽度工具 ----
 
+// isVariationSelector 判断是否是变体选择符（如 emoji 的 VS16）：它只改变前一个
+// 字符的字形，终端里始终零宽，不能按 1 格算。
+func isVariationSelector(r rune) bool {
+	return (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
+}
+
+// zeroWidthRune 判断是否是会被终端按零宽处理、但部分终端（WezTerm / Windows
+// ConPTY 下实测）实际按 1 格绘制的字符：主要是泰语、阿拉伯语等的组合附加符号。
+func zeroWidthRune(r rune) bool {
+	if r < 0x0300 || isVariationSelector(r) {
+		return false
+	}
+	if r < 0x20 || unicode.IsControl(r) {
+		return false
+	}
+	return ansi.StringWidth(string(r)) == 0
+}
+
+// combiningCells 统计字符串里按零宽字符处理、但需要按 1 格预留位置的字符数。
+// 纯 ASCII 文本直接跳过，避免给每帧渲染增加开销。
+func combiningCells(s string) int {
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return 0
+	}
+	n := 0
+	for _, r := range s {
+		if zeroWidthRune(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// runeWidth 返回单个字符占用的列数：中文等宽字符 2 列，组合附加符号按 1 列。
+func runeWidth(r rune) int {
+	if r < 0x0300 {
+		return ansi.StringWidth(string(r))
+	}
+	if isVariationSelector(r) {
+		return 0
+	}
+	if w := ansi.StringWidth(string(r)); w > 0 {
+		return w
+	}
+	if zeroWidthRune(r) {
+		return 1
+	}
+	return 0
+}
+
 // textWidth 返回纯文本的显示宽度（中文占 2 列）。
-func textWidth(s string) int { return ansi.StringWidth(s) }
+// 组合附加符号（如泰语声调、变音符号）在 WezTerm / ConPTY 里会单独占 1 格，
+// 若按零宽计算会让整行被低估、超出终端宽度后自动换行并把整个 alt screen 顶乱，
+// 所以这里统一按 1 列预留。
+func textWidth(s string) int { return ansi.StringWidth(s) + combiningCells(s) }
 
 // styledWidth 返回可能带 ANSI 样式的字符串的显示宽度。
-func styledWidth(s string) int { return lipgloss.Width(s) }
+func styledWidth(s string) int { return textWidth(s) }
+
+// cutWidth 把可能带 ANSI 样式的字符串按显示宽度裁剪到不超过 w（不加省略号）。
+func cutWidth(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if styledWidth(s) <= w {
+		return s
+	}
+	lo, hi, best := 0, w, ""
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand := ansi.Truncate(s, mid, "")
+		if styledWidth(cand) <= w {
+			best = cand
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best
+}
 
 // truncate 按显示宽度截断，超出部分用省略号。
 func truncate(s string, w int) string {
@@ -384,7 +467,7 @@ func truncate(s string, w int) string {
 	if w == 1 {
 		return "…"
 	}
-	return ansi.Truncate(s, w-1, "") + "…"
+	return cutWidth(s, w-1) + "…"
 }
 
 // padRight 右侧补齐空格到指定宽度。

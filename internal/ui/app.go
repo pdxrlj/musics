@@ -388,8 +388,9 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		return a, tea.Quit
 	case "ctrl+l":
-		// 画面被外部输出弄脏时清屏重绘。
+		// 画面被外部输出弄脏时清屏重绘；清屏会擦掉已放置的封面，需要重新发送。
 		a.setNotice("已重绘界面")
+		a.resetArtPlacement()
 		return a, tea.ClearScreen
 	case "?":
 		a.showHelp = true
@@ -425,9 +426,9 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		return a, a.moveCursor(-1)
 	case "g", "home":
-		a.jumpTop()
+		return a, a.jumpTop()
 	case "G", "end":
-		a.jumpBottom()
+		return a, a.jumpBottom()
 	case "pgdown", "ctrl+d":
 		return a, a.moveCursor(a.listRows() / 2)
 	case "pgup", "ctrl+u":
@@ -645,39 +646,42 @@ func (a *App) moveCursor(delta int) tea.Cmd {
 	return nil
 }
 
-func (a *App) jumpTop() {
+func (a *App) jumpTop() tea.Cmd {
 	if a.tab == TabDiscover {
 		a.discoverJump(-1 << 20)
-		return
+		return nil
 	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		a.rank.listSel = 0
 		if len(a.rank.lists) > 0 {
-			_ = a.loadRankSongsCmd(a.rank.lists[0])
+			a.rankScrollWindow()
+			return a.loadRankSongsCmd(a.rank.lists[0])
 		}
-		return
+		return nil
 	}
 	if list := a.activeList(); list != nil {
 		list.MoveTop()
 	}
+	return nil
 }
 
-func (a *App) jumpBottom() {
+func (a *App) jumpBottom() tea.Cmd {
 	if a.tab == TabDiscover {
 		a.discoverJump(1 << 20)
-		return
+		return nil
 	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		if len(a.rank.lists) > 0 {
 			a.rank.listSel = len(a.rank.lists) - 1
 			a.rankScrollWindow()
-			_ = a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
+			return a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
 		}
-		return
+		return nil
 	}
 	if list := a.activeList(); list != nil {
 		list.MoveBottom(a.listRows())
 	}
+	return nil
 }
 
 // discoverJump 把当前聚焦栏的光标一次移到首/尾。

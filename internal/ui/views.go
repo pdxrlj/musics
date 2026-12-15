@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/media"
@@ -66,7 +65,7 @@ func clipLines(s string, w int) string {
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
 		if styledWidth(line) > w {
-			lines[i] = ansi.Truncate(line, w, "")
+			lines[i] = cutWidth(line, w)
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -887,7 +886,7 @@ func (a *App) viewStatusBar() string {
 		body = a.statusHint()
 	}
 	if bw := styledWidth(body); bw > bodyW {
-		body = ansi.Truncate(body, bodyW, "")
+		body = cutWidth(body, bodyW)
 	}
 
 	gap := maxInt(a.width-styledWidth(body)-quitW, 0)
@@ -1151,13 +1150,13 @@ func wrapText(s string, w, maxLines int) []string {
 			}
 			continue
 		}
-		rw := ansi.StringWidth(string(r))
+		rw := runeWidth(r)
 		if curW+rw > w && len(cur) > 0 {
 			var carry []rune
 			if noLineStart(r) && len(cur) > 1 {
 				last := cur[len(cur)-1]
 				carry = append(carry, last)
-				curW -= ansi.StringWidth(string(last))
+				curW -= runeWidth(last)
 				cur = cur[:len(cur)-1]
 			}
 			flush()
@@ -1167,7 +1166,7 @@ func wrapText(s string, w, maxLines int) []string {
 			}
 			for _, cr := range carry {
 				cur = append(cur, cr)
-				curW += ansi.StringWidth(string(cr))
+				curW += runeWidth(cr)
 			}
 		}
 		cur = append(cur, r)

@@ -1394,6 +1394,78 @@ func TestStaleRankSongsIgnored(t *testing.T) {
 	}
 }
 
+// TestThaiCombiningMarksFitWidth 校验带组合附加符号（泰语等）的行不会超出终端宽度。
+// WezTerm / ConPTY 会把这类符号按 1 格绘制，若按零宽计算，整行会超出终端宽度自动换行，
+// 把 alt screen 顶乱（表现为列表“跳回顶部”）。
+func TestThaiCombiningMarksFitWidth(t *testing.T) {
+	app := newTestApp(t)
+	app.tab = TabRank
+	app.rank.srcIdx = 0
+	app.rank.lists = []model.TopList{
+		{ID: hotListID, Name: "热门单曲", Source: "kugou", Extra: map[string]string{"group": "热门"}},
+		{ID: "thai", Name: "泰语榜", Source: "kugou", TrackCount: 100, Extra: map[string]string{"group": "曲风"}},
+	}
+	app.rank.listSel = 1
+	app.rank.focus = 0
+	app.rank.songs.Set([]catalog.Song{
+		{
+			SourceID: "kugou", SourceName: "酷狗音乐", SourceBadge: "酷狗", Rank: 1,
+			Song: model.Song{
+				ID: "t1", Name: "Love's Eye View (เพลงประกอบซีรีส์ มีสติหน่อยคุณธีร์ Me and Thee)",
+				Artist: "ภูวินทร์ ตั้งศักดิ์ยืน", Duration: 200, Ext: "mp3",
+			},
+		},
+		{
+			SourceID: "kugou", SourceName: "酷狗音乐", SourceBadge: "酷狗", Rank: 2,
+			Song: model.Song{
+				ID: "t2", Name: "เทหมดหน้าตัก (All In)",
+				Artist: "ภูวินทร์ ตั้งศักดิ์ยืน", Duration: 175, Ext: "mp3",
+			},
+		},
+	})
+	for _, w := range []int{110, 96, 84} {
+		app.width = w
+		out := app.View()
+		for i, line := range strings.Split(out, "\n") {
+			if got := styledWidth(line); got > w {
+				t.Fatalf("宽 %d 第 %d 行宽度 %d 超出终端: %q", w, i, got, ansi.Strip(line))
+			}
+		}
+	}
+	// 截断与补齐都按“组合符号占 1 格”计算。
+	title := "Love's Eye View (เพลงประกอบซีรีส์ มีสติหน่อยคุณธีร์ Me and Thee)"
+	if got := textWidth(truncate(title, 20)); got > 20 {
+		t.Fatalf("truncate 后宽度应不超过 20，实际 %d", got)
+	}
+	if got := textWidth(padRight(title, 30)); got != 30 {
+		t.Fatalf("padRight 后宽度应为 30，实际 %d", got)
+	}
+}
+
+// TestJumpKeysLoadSelectedChart 校验 g / G 跳到首尾榜单后会真正发起歌曲加载。
+func TestJumpKeysLoadSelectedChart(t *testing.T) {
+	app := newTestApp(t)
+	app.tab = TabRank
+	app.rank.focus = 0
+	app.rank.lists = []model.TopList{
+		{ID: hotListID, Name: "热门单曲", Source: "kugou"},
+		{ID: "b", Name: "B", Source: "kugou"},
+	}
+	app.rank.listSel = 1
+	if cmd := app.jumpTop(); cmd == nil {
+		t.Fatal("g 跳到顶部榜单后应返回加载命令")
+	}
+	if app.rank.listSel != 0 {
+		t.Fatalf("g 应选中第一个榜单，实际 %d", app.rank.listSel)
+	}
+	if cmd := app.jumpBottom(); cmd == nil {
+		t.Fatal("G 跳到底部榜单后应返回加载命令")
+	}
+	if app.rank.listSel != 1 {
+		t.Fatalf("G 应选中最后一个榜单，实际 %d", app.rank.listSel)
+	}
+}
+
 // TestListKeyRepeatThrottled 校验按住方向键的自动连发会被限速，而人手快速连按不受影响。
 func TestListKeyRepeatThrottled(t *testing.T) {
 	app := newTestApp(t)
