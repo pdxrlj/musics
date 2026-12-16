@@ -154,19 +154,6 @@ docs/screenshots/ README 界面截图
 
 取流时的分层：`catalog.Search` 负责并发与重试，`catalog.ResolveStream` 负责同源、跨源回退，`media.Player` 只管缓存与音频输出。界面层不直接碰平台接口，所有播放动作都走 `Player`。
 
-## 开发
-
-```bash
-go vet ./...
-go test ./...
-```
-
-## 发布
-
-推送 `v*` 标签（例如 `v0.0.2`）会触发 `.github/workflows/release.yml`：自动编译 `music-tui-linux-amd64`、`music-tui-darwin-arm64`、`music-tui-windows-amd64.exe`，用标签号注入版本，生成带 SHA256 的 `music-tui.json`，并创建 GitHub Release 上传全部资产。当前版本为 **v0.0.2**。
-
-CI 会检查 `gofmt -l`、`go vet`，并在 Linux、macOS、Windows 上跑 `go test ./...` 与编译。
-
 ## 说明
 
 - 所有音频、歌词与封面都来自各音乐平台的公开接口，仅供个人学习与本地试听，请支持正版。
