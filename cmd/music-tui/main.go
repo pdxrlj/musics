@@ -21,7 +21,7 @@ import (
 )
 
 // version 由发布流程通过 -ldflags "-X main.version=..." 注入，默认用于本地构建。
-var version = "0.0.2"
+var version = "0.0.3"
 
 func main() {
 	var (

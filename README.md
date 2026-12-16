@@ -39,7 +39,7 @@
 直接安装发布在 GitHub Release 上的清单文件：
 
 ```powershell
-scoop install https://github.com/pdxrlj/musics/releases/download/v0.0.2/music-tui.json
+scoop install https://github.com/pdxrlj/musics/releases/download/v0.0.3/music-tui.json
 ```
 
 装好后命令是 `music-tui`。`scoop install music-tui` 这种短名只有在清单被放进 Scoop 已添加的 bucket（main / extras 或自定义 bucket）时才可用；直链安装不需要任何前置配置。想用短名，可以自建一个 bucket 并把 `music-tui.json` 放进去，用户先执行一次 `scoop bucket add <名字> <仓库URL>` 即可。
