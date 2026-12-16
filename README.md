@@ -32,8 +32,6 @@
 
 ![排行榜](docs/screenshots/rank.png)
 
-以上截图均来自 WezTerm 中实际运行 `music-tui` 的窗口，仅裁掉了标签栏与窗口边框。
-
 ## 安装
 
 ### Windows：Scoop（推荐）
@@ -149,7 +147,7 @@ internal/store/   SQLite：历史、收藏、设置
 internal/ui/      Bubble Tea 界面：主题（theme.go）、外壳与列表（views.go）、排行榜（rank.go）、
                   推荐页（discover.go）、封面与图像协议（coverart.go / image.go）、播放页与详情、
                   粒子视觉（particles.go）
-docs/screenshots/ README 用的界面截图（WezTerm 实际运行截图）
+docs/screenshots/ README 界面截图
 .github/workflows/ci.yml      推送 / PR 时检查格式、测试与编译
 .github/workflows/release.yml 推送 v* 标签时发布二进制与 Scoop 清单
 ```
@@ -162,18 +160,6 @@ docs/screenshots/ README 用的界面截图（WezTerm 实际运行截图）
 go vet ./...
 go test ./...
 ```
-
-界面截图来自真实 WezTerm 窗口，不再由测试渲染 SVG 生成。需要更新时，在 WezTerm 中运行程序并切到对应页面，再截取终端内容区域保存为 `docs/screenshots/*.png`：
-
-```powershell
-# 在 WezTerm 里启动
-go run ./cmd/music-tui
-
-# 页面快捷键：1 推荐 / 2 搜索 / 3 排行 / i 详情 / v 正在播放
-# 搜索页可先按 /，输入关键词后回车
-```
-
-截图只裁掉 WezTerm 的标签栏与窗口边框，保留终端里真实渲染的封面、频谱和布局；仓库中不再保留 SVG 源文件。
 
 ## 发布
 
