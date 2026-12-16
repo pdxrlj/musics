@@ -170,6 +170,7 @@ func auroraRule(w int) string {
 }
 
 // gradientBar 画一条带极光渐变的进度条：已播部分从紫到粉再到青，未播部分为暗色。
+// 不画圆点进度头，只用两段线区分已播与未播，进度位置由填充长度体现。
 func gradientBar(width int, ratio float64, playing bool) string {
 	if width <= 0 {
 		return ""
@@ -186,16 +187,8 @@ func gradientBar(width int, ratio float64, playing bool) string {
 		c := rampAt(t, []rgb{rgbViolet, rgbPink, rgbCyan})
 		sb.WriteString(fgSeq(c, "━"))
 	}
-	if filled < width {
-		head := rgbPink
-		if !playing {
-			head = rgbViolet
-		}
-		sb.WriteString(fgSeq(head, "●"))
-		rest := width - filled - 1
-		if rest > 0 {
-			sb.WriteString(styleBarOff.Render(strings.Repeat("─", rest)))
-		}
+	if rest := width - filled; rest > 0 {
+		sb.WriteString(styleBarOff.Render(strings.Repeat("─", rest)))
 	}
 	return sb.String()
 }

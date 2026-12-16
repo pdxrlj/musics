@@ -30,6 +30,8 @@ func (a *App) View() string {
 	out := lipgloss.JoinVertical(lipgloss.Left,
 		a.viewMainArea(),
 		a.viewPlayerBar(),
+		// 播放控制条与底部快捷键栏之间留一行空白，两行不再挤在一起。
+		spaces(a.width),
 		a.viewStatusBar(),
 	)
 	out = fitLines(out, a.height)
@@ -90,9 +92,9 @@ func (a *App) mainOrigin() (x, y int) {
 	return 0, 1 // 窄屏顶部导航占 1 行
 }
 
-// bodyHeight 返回导航 + 主内容区共用的行数（总高减去播放条 2 行与状态栏 1 行）。
+// bodyHeight 返回导航 + 主内容区共用的行数（总高减去播放条 2 行、间隔 1 行与状态栏 1 行）。
 func (a *App) bodyHeight() int {
-	h := a.height - 3
+	h := a.height - 4
 	if h < 6 {
 		h = 6
 	}

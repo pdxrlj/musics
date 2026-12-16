@@ -417,7 +417,7 @@ func (a *App) nowProgress(w int, st media.Status) string {
 	return padStyled(styleMuted.Render(left)+" "+nowBar(barW, ratio, st.State == media.StatePlaying)+" "+styleMuted.Render(right), w)
 }
 
-// nowBar 画一条 width 列宽的极光渐变进度条，头部用圆点表示当前位置。
+// nowBar 画一条 width 列宽的极光渐变进度条。
 func nowBar(width int, ratio float64, playing bool) string {
 	return gradientBar(width, ratio, playing)
 }
@@ -448,9 +448,6 @@ func (a *App) nowStateLine(w int, st media.Status) string {
 		if st.Duration > 0 {
 			pct := clampInt(int(float64(st.Position)/float64(st.Duration)*100+0.5), 0, 100)
 			parts = append(parts, styleFaint.Render(strconv.Itoa(pct)+"%"))
-		}
-		if st.State == media.StatePlaying {
-			parts = append([]string{miniSpectrum(st.Spectrum, 7, true)}, parts...)
 		}
 		right = strings.Join(parts, "  ")
 	case media.StateError:
@@ -582,8 +579,25 @@ func lyricIndex(cues []lyricCue, pos time.Duration) int {
 	return active
 }
 
-// queueNext 返回队列里的下一首（循环），队列不足两首时返回 false。
+// queueNext 返回队列里的下一首（循环）；队列被切到新歌单/榜单而当前歌还没播完时，
+// 下一首就是新列表当前指向的那首。队列不足两首时返回 false。
 func (a *App) queueNext() (catalog.Song, bool) {
+	if st := a.frameStatus(); st.Song != nil {
+		return a.queueNextFor(*st.Song)
+	}
+	songs := a.queue.Songs()
+	if len(songs) <= 1 {
+		return catalog.Song{}, false
+	}
+	return songs[(a.queue.Index()+1)%len(songs)], true
+}
+
+// queueNextFor 返回给定当前歌曲之后的下一首（循环），规则与 queueNext 一致，
+// 但以调用方传入的当前歌曲为准，避免用到过期的状态快照。
+func (a *App) queueNextFor(cur catalog.Song) (catalog.Song, bool) {
+	if next, ok := a.queueDetached(cur); ok {
+		return next, true
+	}
 	songs := a.queue.Songs()
 	if len(songs) <= 1 {
 		return catalog.Song{}, false

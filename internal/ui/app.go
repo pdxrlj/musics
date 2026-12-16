@@ -35,6 +35,7 @@ var tabTitles = []string{"推荐", "搜索", "排行", "历史", "收藏"}
 // playerControl 是界面用到的播放器能力；抽成接口方便测试替换。
 type playerControl interface {
 	Play(ctx context.Context, song catalog.Song)
+	Prefetch(ctx context.Context, song catalog.Song)
 	Toggle()
 	Seek(delta time.Duration)
 	SeekTo(target time.Duration)
@@ -284,6 +285,8 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	// 当前播放歌曲变化（含自动换源）时拉取封面，侧边栏「正在播放」缩略图才能显示真实封面。
 	// 另外补拉屏幕上缺图的封面（滚动出来的歌单卡片、被淘汰或上次下载失败的封面）。
 	coverCmd := tea.Batch(a.syncPlayingCover(st), a.ensureVisibleCoversCmd())
+	// 预取队列里的下一首进播放器的环形缓存，自动切歌时不用再等解析与下载。
+	a.prefetchNext(st)
 	// 播放页/详情页开着时提高帧率，粒子才顺得起来；其余页面保持 250ms。
 	next := func() tea.Cmd {
 		d := 250 * time.Millisecond
@@ -313,13 +316,13 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 			return a, next()
 		}
 		a.finishedKy = key
-		if a.queue.Len() <= 1 {
-			a.setNotice("播放结束")
-			return a, next()
+		if song, ok := a.advanceAfterFinish(*st.Song); ok {
+			// 自动接下一首的同时必须续上 tick 链：只返回 startPlay 会让界面停止轮询，
+			// 下一首播完就再也不会自动切歌，进度条与歌词也会冻住。
+			return a, tea.Batch(a.startPlay(song), next())
 		}
-		if song, ok := a.queue.Next(); ok {
-			return a, a.startPlay(song)
-		}
+		a.setNotice("播放结束")
+		return a, next()
 	} else {
 		a.finishedKy = ""
 	}
@@ -544,7 +547,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.discoverMoveFocus(1)
 		}
 		if a.tab == TabRank {
-			a.rank.focus = 1
+			a.enterRankSongs()
 		} else {
 			a.seekBy(5 * time.Second)
 		}
@@ -766,13 +769,20 @@ func (a *App) enterPressed() tea.Cmd {
 		return a.discoverEnter()
 	}
 	if a.tab == TabRank && a.rank.focus == 0 {
-		a.rank.focus = 1
+		a.enterRankSongs()
 		if a.rank.songs.Len() == 0 && len(a.rank.lists) > 0 {
 			return a.loadRankSongsCmd(a.rank.lists[a.rank.listSel])
 		}
 		return nil
 	}
 	return a.playSelection(false)
+}
+
+// enterRankSongs 把焦点移进排行页右栏的歌曲列表，并把该榜单设为播放队列，
+// 当前歌播完后接着播榜单里的下一首。
+func (a *App) enterRankSongs() {
+	a.rank.focus = 1
+	a.adoptQueue(&a.rank.songs)
 }
 
 func (a *App) playSelection(fromStart bool) tea.Cmd {
@@ -797,6 +807,12 @@ func (a *App) playNext() tea.Cmd {
 	if a.queue.Len() == 0 {
 		return a.playSelection(false)
 	}
+	// 正在播的歌不在队列当前位置（播放途中进了新歌单/榜单）：先播队列当前指向的那首。
+	if st := a.frameStatus(); st.Song != nil {
+		if cur, ok := a.queueDetached(*st.Song); ok {
+			return a.startPlay(cur)
+		}
+	}
 	song, ok := a.queue.Next()
 	if !ok {
 		return nil
@@ -816,6 +832,7 @@ func (a *App) playPrev() tea.Cmd {
 }
 
 func (a *App) startPlay(song catalog.Song) tea.Cmd {
+	a.queueFocus(song)
 	a.finishedKy = ""
 	a.lastErr = ""
 	a.coverSongKey = song.Key()
@@ -828,6 +845,87 @@ func (a *App) startPlay(song catalog.Song) tea.Cmd {
 	}
 	// 立刻拉取正在播放歌曲的封面，供侧边栏缩略图使用。
 	return tea.Batch(a.loadCoverCmd(song), historyCmd)
+}
+
+// queueFocus 让队列当前指向正在播放的歌，保证播完能按队列续播：
+// 已在队列里就跳过去；不在队列里（比如从详情页直接播放）就按当前列表重建队列，
+// 列表里也没有时单曲成队。
+func (a *App) queueFocus(song catalog.Song) {
+	if cur, ok := a.queue.Current(); ok && cur.Key() == song.Key() {
+		return
+	}
+	if i := a.queue.IndexOf(song.Key()); i >= 0 {
+		_, _ = a.queue.Jump(i)
+		return
+	}
+	if list := a.activeList(); list != nil {
+		if i := songIndex(list.songs, song.Key()); i >= 0 {
+			a.queue.Set(list.songs, i)
+			return
+		}
+	}
+	a.queue.Set([]catalog.Song{song}, 0)
+}
+
+// adoptQueue 把用户刚进入的歌单/榜单设为播放队列，当前歌播完后接着播这个列表：
+// 正在播放的歌若在列表里，下标停在它上面；不在列表里时下标停在列表高亮处，
+// 播完先从这一首开始播这个列表（见 queueDetached）。
+func (a *App) adoptQueue(list *songList) {
+	if list == nil || len(list.songs) == 0 {
+		return
+	}
+	start := clampInt(list.cursor, 0, len(list.songs)-1)
+	if st := a.frameStatus(); st.Song != nil {
+		if i := songIndex(list.songs, st.Song.Key()); i >= 0 {
+			start = i
+		}
+	}
+	a.queue.Set(list.songs, start)
+}
+
+// queueDetached 判断正在播放的歌是否与队列当前指向的歌不同：
+// 播放途中进入另一个歌单/榜单时队列已切到该列表，而正在播的还是之前那首。
+// 命中时返回队列当前指向的那首，即播完后应该接着播的歌。
+func (a *App) queueDetached(cur catalog.Song) (catalog.Song, bool) {
+	if now, ok := a.queue.Current(); ok && now.Key() != cur.Key() {
+		return now, true
+	}
+	return catalog.Song{}, false
+}
+
+// advanceAfterFinish 决定当前歌播完后接哪一首：队列被切到新歌单/榜单时先播列表
+// 当前指向的那首，否则按队列顺序放下一首；队列只剩正在播的这一首时结束播放。
+func (a *App) advanceAfterFinish(cur catalog.Song) (catalog.Song, bool) {
+	if now, ok := a.queueDetached(cur); ok {
+		return now, true
+	}
+	if a.queue.Len() <= 1 {
+		return catalog.Song{}, false
+	}
+	return a.queue.Next()
+}
+
+// songIndex 返回歌曲键在列表里的下标，找不到返回 -1。
+func songIndex(songs []catalog.Song, key string) int {
+	for i, s := range songs {
+		if s.Key() == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// prefetchNext 把队列里即将播放的下一首预取进播放器的环形缓存。
+// 命中缓存、正在播放或已有在途请求时播放器内部会直接跳过，可以放心每帧调用。
+func (a *App) prefetchNext(st media.Status) {
+	if st.Song == nil || st.State == media.StateError {
+		return
+	}
+	next, ok := a.queueNextFor(*st.Song)
+	if !ok || next.Key() == st.Song.Key() {
+		return
+	}
+	a.player.Prefetch(context.Background(), next)
 }
 
 // syncPlayingCover 在当前播放歌曲变化时（包括自动换源）异步拉取封面。
@@ -1310,6 +1408,10 @@ func (a *App) onRankSongs(msg rankSongsMsg) (tea.Model, tea.Cmd) {
 	a.rank.songs.Set(msg.songs)
 	if len(msg.songs) == 0 {
 		a.setNotice("该榜单没有歌曲")
+	}
+	// 焦点已在歌曲栏（用户已进入该榜单）时，把它设为播放队列。
+	if a.tab == TabRank && a.rank.focus == 1 {
+		a.adoptQueue(&a.rank.songs)
 	}
 	return a, nil
 }

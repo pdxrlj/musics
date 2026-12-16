@@ -426,6 +426,10 @@ func (a *App) discoverMoveFocus(dir int) tea.Cmd {
 		if d.songsFor != pl.ID && !d.songsLoading {
 			return a.loadDiscoverSongsCmd(pl)
 		}
+		if !d.songsLoading {
+			// 进入歌单歌曲栏：把该歌单设为播放队列，当前歌播完接着播歌单里的歌。
+			a.adoptQueue(&d.songs)
+		}
 	}
 	return nil
 }
@@ -451,6 +455,10 @@ func (a *App) discoverEnter() tea.Cmd {
 		pl := d.playlists[clampInt(d.plSel, 0, len(d.playlists)-1)]
 		if d.songsFor != pl.ID && !d.songsLoading {
 			return a.loadDiscoverSongsCmd(pl)
+		}
+		if !d.songsLoading {
+			// 进入歌单歌曲栏：把该歌单设为播放队列，当前歌播完接着播歌单里的歌。
+			a.adoptQueue(&d.songs)
 		}
 		return nil
 	default:
@@ -604,6 +612,10 @@ func (a *App) onDiscoverSongs(msg discoverSongsMsg) (tea.Model, tea.Cmd) {
 	}
 	d.songs.Set(msg.songs)
 	d.songsErr = ""
+	// 已经进入该歌单（歌曲栏聚焦）时，把它设为播放队列，当前歌播完接着播歌单里的歌。
+	if a.tab == TabDiscover && d.focus == 2 {
+		a.adoptQueue(&d.songs)
+	}
 	return a, nil
 }
 
@@ -651,6 +663,8 @@ func (a *App) handleDiscoverMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		d.focus = 2
 		d.songs.MoveTo(idx, a.discoverSongRows())
+		// 点进歌单里的歌曲列表：把该歌单设为播放队列。
+		a.adoptQueue(&d.songs)
 		now := time.Now()
 		double := now.Sub(a.mouse.lastAt) < doubleClickWindow && a.mouse.lastRow == idx
 		a.mouse.lastAt, a.mouse.lastRow = now, idx

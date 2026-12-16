@@ -237,3 +237,53 @@ func TestPlayerResolveWithoutSwap(t *testing.T) {
 		t.Fatalf("未换源时不应携带额外信息，实际 ext=%q note=%q", ext, note)
 	}
 }
+
+// shortStreamer 模拟 mp3 解码器：最后一帧只返回不足请求长度的采样且 ok 仍为 true。
+type shortStreamer struct {
+	left int
+}
+
+func (s *shortStreamer) Stream(samples [][2]float64) (int, bool) {
+	if s.left <= 0 {
+		return 0, false
+	}
+	n := len(samples)
+	if n > s.left {
+		n = s.left
+	}
+	s.left -= n
+	return n, true
+}
+
+func (s *shortStreamer) Err() error { return nil }
+
+// TestEndWatcherShortReadEnds 回归：mp3 解码器收尾时返回「短读 + ok=true」，
+// beep.Mixer 会据此直接摘流、不再回调 ok=false，endWatcher 必须把短读也当成播放结束，
+// 否则歌曲播完状态永远停在「播放中」，界面不会自动切下一首。
+func TestEndWatcherShortReadEnds(t *testing.T) {
+	ended := 0
+	w := &endWatcher{
+		Streamer: &shortStreamer{left: 512 + 100},
+		onEnd:    func() { ended++ },
+	}
+	buf := make([][2]float64, 512)
+
+	if n, ok := w.Stream(buf); n != 512 || !ok {
+		t.Fatalf("首次应读满 512，实际 n=%d ok=%v", n, ok)
+	}
+	if ended != 0 {
+		t.Fatal("未到结尾不应触发结束回调")
+	}
+	// 最后一帧：短读 100 个采样，ok 仍为 true。
+	if n, ok := w.Stream(buf); n != 100 || !ok {
+		t.Fatalf("末帧应短读 100，实际 n=%d ok=%v", n, ok)
+	}
+	if ended != 1 {
+		t.Fatalf("短读应立即触发结束回调一次，实际 %d 次", ended)
+	}
+	// 之后再被调用也不应重复触发。
+	_, _ = w.Stream(buf)
+	if ended != 1 {
+		t.Fatalf("结束回调只应触发一次，实际 %d 次", ended)
+	}
+}

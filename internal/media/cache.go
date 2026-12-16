@@ -47,12 +47,22 @@ func (c *Cache) Fetch(ctx context.Context, url, ext string) (string, error) {
 
 // FetchProgress 与 Fetch 相同，但会在下载过程中回调字节进度（total 未知时为 0）。
 func (c *Cache) FetchProgress(ctx context.Context, url, ext string, onProgress func(done, total int64)) (string, error) {
+	return c.FetchKeyed(ctx, "", url, ext, onProgress)
+}
+
+// FetchKeyed 与 FetchProgress 相同，但用 key（通常是歌曲标识）而不是地址来命名缓存文件：
+// 同一首歌重新解析后播放地址变了，也能命中同一份缓存，不会重复下载。
+func (c *Cache) FetchKeyed(ctx context.Context, key, url, ext string, onProgress func(done, total int64)) (string, error) {
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return "", fmt.Errorf("播放地址为空")
 	}
 	ext = normalizeExt(ext, url)
-	path := filepath.Join(c.dir, cacheKey(url)+"."+ext)
+	name := cacheKey(url)
+	if key = strings.TrimSpace(key); key != "" {
+		name = cacheKey("song:" + key)
+	}
+	path := filepath.Join(c.dir, name+"."+ext)
 
 	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		// 刷新修改时间，让最近播放过的文件不被优先清理。

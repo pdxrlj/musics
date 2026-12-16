@@ -59,6 +59,16 @@ func (q *Queue) Jump(i int) (Song, bool) {
 // Index 返回当前下标。
 func (q *Queue) Index() int { return q.index }
 
+// IndexOf 返回歌曲键在队列中的下标，不在队列里返回 -1。
+func (q *Queue) IndexOf(key string) int {
+	for i, s := range q.songs {
+		if s.Key() == key {
+			return i
+		}
+	}
+	return -1
+}
+
 // Len 返回队列长度。
 func (q *Queue) Len() int { return len(q.songs) }
 

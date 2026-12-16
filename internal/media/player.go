@@ -106,6 +106,13 @@ type Player struct {
 	tail   beep.Streamer
 	rate   beep.SampleRate
 	total  int
+
+	// 环形音频缓存：最近使用的若干首歌（默认 10 首）直接复用，不重复解析与下载。
+	ringSize     int
+	ringMu       sync.Mutex
+	ring         map[string]ringEntry
+	ringOrder    []string // 从最久未用到最近使用
+	ringInflight map[string]*fetchSlot
 }
 
 // NewPlayer 创建播放器。volume 取值 0~1。
@@ -145,22 +152,12 @@ func (p *Player) Play(ctx context.Context, song catalog.Song) {
 		loadCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 
-		url, ext, note, swapped, err := p.resolve(loadCtx, song)
-		if err != nil {
-			p.fail(gen, "解析播放地址失败: "+err.Error())
-			return
+		cached := false
+		if _, ok := p.ringGet(song.Key()); ok {
+			cached = true
+			p.setMessage(gen, "命中缓存 · 解码音频")
 		}
-		if note != "" {
-			p.setSwap(gen, note)
-		}
-		p.setMessage(gen, "2/4 下载音频")
-
-		// 换过版本时必须用它的真实格式，否则 flac 会被当成 mp3 解码。
-		playExt := song.Ext
-		if swapped {
-			playExt = ext
-		}
-		path, err := p.cache.FetchProgress(loadCtx, url, playExt, func(done, total int64) {
+		entry, err := p.obtain(loadCtx, song, func(done, total int64) {
 			if total <= 0 {
 				return
 			}
@@ -168,12 +165,17 @@ func (p *Player) Play(ctx context.Context, song catalog.Song) {
 			p.setMessage(gen, fmt.Sprintf("2/4 下载音频 %d%% (%s/%s)", pct, humanBytes(done), humanBytes(total)))
 		})
 		if err != nil {
-			p.fail(gen, "下载音频失败: "+err.Error())
+			p.fail(gen, err.Error())
 			return
 		}
-		p.setMessage(gen, "3/4 解码音频")
+		if entry.note != "" {
+			p.setSwap(gen, entry.note)
+		}
+		if !cached {
+			p.setMessage(gen, "3/4 解码音频")
+		}
 
-		file, err := prepareAudio(loadCtx, path, playExt)
+		file, err := prepareAudio(loadCtx, entry.path, entry.ext)
 		if err != nil {
 			p.fail(gen, err.Error())
 			return
@@ -491,6 +493,9 @@ func gain(volume float64) float64 {
 }
 
 // endWatcher 在音频流结束时触发回调。
+// 注意：部分解码器（如 mp3）在最后一帧只返回不足请求长度的采样且 ok 仍为 true，
+// beep.Mixer 见采样数不足会直接把流摘掉，之后再也不会回调到 ok=false；
+// 所以「短读」也要按播放结束处理，否则这类歌永远停在「播放中」，不会自动切下一首。
 type endWatcher struct {
 	beep.Streamer
 	once  sync.Once
@@ -499,7 +504,7 @@ type endWatcher struct {
 
 func (w *endWatcher) Stream(samples [][2]float64) (int, bool) {
 	n, ok := w.Streamer.Stream(samples)
-	if !ok {
+	if !ok || n < len(samples) {
 		w.once.Do(w.onEnd)
 	}
 	return n, ok

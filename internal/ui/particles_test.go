@@ -78,9 +78,6 @@ func TestSpectrumBarWidth(t *testing.T) {
 	if renderSpectrumBar(spec, 40, true) == renderSpectrumBar(other, 40, true) {
 		t.Fatal("不同频谱数据应画出不同的频谱")
 	}
-	if got := styledWidth(miniSpectrum(spec, 7, true)); got != 7 {
-		t.Fatalf("迷你频谱宽 %d，期望 7", got)
-	}
 }
 
 // TestBarHitBoundaries 校验进度条命中判定只在行内、起止列闭区间里成立。

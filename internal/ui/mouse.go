@@ -181,6 +181,10 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if a.tab == TabRank {
 		a.rank.focus = 1
+		cmd := a.clickSongRow(row)
+		// 点进榜单歌曲列表：把该榜单设为播放队列。
+		a.adoptQueue(&a.rank.songs)
+		return a, cmd
 	}
 	return a, a.clickSongRow(row)
 }
@@ -224,7 +228,7 @@ func (a *App) clickRankEntry(index int) {
 		return
 	}
 	if index == a.rank.listSel {
-		a.rank.focus = 1
+		a.enterRankSongs()
 		return
 	}
 	a.rank.listSel = index

@@ -403,18 +403,25 @@ func TestDetailPageShowsSongInfo(t *testing.T) {
 
 // fakePlayer 记录空格暂停等调用的假播放器。
 type fakePlayer struct {
-	status  media.Status
-	toggles int
+	status     media.Status
+	toggles    int
+	prefetched []string
+	played     []string
 }
 
-func (f *fakePlayer) Play(context.Context, catalog.Song) {}
-func (f *fakePlayer) Toggle()                            { f.toggles++ }
-func (f *fakePlayer) Seek(time.Duration)                 {}
-func (f *fakePlayer) SeekTo(time.Duration)               {}
-func (f *fakePlayer) SetVolume(float64)                  {}
-func (f *fakePlayer) Volume() float64                    { return 0.7 }
-func (f *fakePlayer) Status() media.Status               { return f.status }
-func (f *fakePlayer) AudioError() string                 { return "" }
+func (f *fakePlayer) Play(_ context.Context, s catalog.Song) {
+	f.played = append(f.played, s.Key())
+}
+func (f *fakePlayer) Prefetch(_ context.Context, s catalog.Song) {
+	f.prefetched = append(f.prefetched, s.Key())
+}
+func (f *fakePlayer) Toggle()              { f.toggles++ }
+func (f *fakePlayer) Seek(time.Duration)   {}
+func (f *fakePlayer) SeekTo(time.Duration) {}
+func (f *fakePlayer) SetVolume(float64)    {}
+func (f *fakePlayer) Volume() float64      { return 0.7 }
+func (f *fakePlayer) Status() media.Status { return f.status }
+func (f *fakePlayer) AudioError() string   { return "" }
 
 // TestSpaceTogglesPlaybackOnAllPages 校验空格键在列表页、播放页、详情页都能暂停/继续。
 // Bubble Tea 对空格键的 String() 是 " "（不是 "space"），只写 "space" 会让该页空格无效。
@@ -1050,7 +1057,7 @@ func TestNowPlayingShowsSwapHint(t *testing.T) {
 	}
 }
 
-// TestNowProgressFillsWidth 校验进度条整行宽度精确，进度头随播放位置移动。
+// TestNowProgressFillsWidth 校验进度条整行宽度精确，只画进度填充、不画圆点进度头。
 func TestNowProgressFillsWidth(t *testing.T) {
 	app := newTestApp(t)
 	for _, w := range []int{24, 40, 80} {
@@ -1059,8 +1066,11 @@ func TestNowProgressFillsWidth(t *testing.T) {
 		if got := styledWidth(line); got != w {
 			t.Fatalf("宽 %d 的进度条实际 %d", w, got)
 		}
-		if !strings.Contains(line, "●") {
-			t.Fatalf("播放中应有进度头：%q", line)
+		if !strings.Contains(line, "━") {
+			t.Fatalf("播放中应有进度填充：%q", line)
+		}
+		if strings.Contains(line, "●") {
+			t.Fatalf("进度条不应再画圆点进度头：%q", line)
 		}
 	}
 	done := app.nowProgress(40, media.Status{Position: 120 * time.Second, Duration: 120 * time.Second})
@@ -1081,7 +1091,7 @@ func TestNowPlayingCompactDropsCover(t *testing.T) {
 	if strings.Contains(out, "KUGOU") {
 		t.Fatal("窄屏下不应再放封面")
 	}
-	for _, want := range []string{"●", songs[0].Title(), "歌词", "测试歌词"} {
+	for _, want := range []string{songs[0].Title(), "歌词", "测试歌词"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("窄屏播放页应包含 %q", want)
 		}
@@ -1174,7 +1184,8 @@ func TestNowPlayingWideStage(t *testing.T) {
 	song := songs[0]
 	text := lyricSample(40)
 
-	app.width, app.height = 110, 30
+	// 高度比旧版多留 1 行：播放条与底部快捷键栏之间新增了一行间隔。
+	app.width, app.height = 110, 32
 	app.now = nowPane{open: true, song: song, raw: text, timeline: lyricTimeline(text)}
 	app.status = media.Status{
 		State: media.StatePlaying, Song: &song,
