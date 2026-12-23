@@ -89,15 +89,16 @@ type Player struct {
 	resolver Resolver
 	cache    *Cache
 
-	mu       sync.RWMutex
-	state    State
-	song     *catalog.Song
-	message  string
-	swap     string
-	volume   float64
-	engine   string
-	gen      int
-	audioErr string
+	mu        sync.RWMutex
+	state     State
+	song      *catalog.Song
+	message   string
+	swap      string
+	volume    float64
+	engine    string
+	gen       int
+	audioErr  string
+	streaming bool // true=边下边播，false=完整下载缓存后再播放
 
 	seeker beep.StreamSeekCloser
 	ctrl   *beep.Ctrl
@@ -120,7 +121,50 @@ func NewPlayer(resolver Resolver, cache *Cache, volume float64) *Player {
 	if volume <= 0 || volume > 1 {
 		volume = 0.7
 	}
-	return &Player{resolver: resolver, cache: cache, state: StateIdle, volume: volume}
+	return &Player{resolver: resolver, cache: cache, state: StateIdle, volume: volume, streaming: true}
+}
+
+// SetStreaming 切换播放模式：true 为流式边下边播，false 为完整下载缓存后播放。
+func (p *Player) SetStreaming(on bool) {
+	p.mu.Lock()
+	p.streaming = on
+	p.mu.Unlock()
+}
+
+// Streaming 返回当前是否为流式播放模式。
+func (p *Player) Streaming() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.streaming
+}
+
+// CacheStats 返回音频缓存统计。
+func (p *Player) CacheStats() (CacheStats, error) {
+	if p.cache == nil {
+		return CacheStats{}, nil
+	}
+	return p.cache.Stats()
+}
+
+// ClearAudioCache 清空音频缓存，并丢弃内存里的环形缓存记录。
+func (p *Player) ClearAudioCache() error {
+	if p.cache == nil {
+		return nil
+	}
+	err := p.cache.Clear()
+	p.ringMu.Lock()
+	p.ring = map[string]ringEntry{}
+	p.ringOrder = nil
+	p.ringMu.Unlock()
+	return err
+}
+
+// CacheDir 返回音频缓存目录。
+func (p *Player) CacheDir() string {
+	if p.cache == nil {
+		return ""
+	}
+	return p.cache.Dir()
 }
 
 // Play 异步播放一首歌：先解析地址并下载缓存，再解码输出。
@@ -157,6 +201,13 @@ func (p *Player) Play(ctx context.Context, song catalog.Song) {
 			cached = true
 			p.setMessage(gen, "命中缓存 · 解码音频")
 		}
+		if p.Streaming() {
+			if p.tryStream(gen, loadCtx, song) {
+				return
+			}
+			// 流式不支持的格式（如 m4a）或初始化失败时回退到完整缓存路径。
+			p.setMessage(gen, "转为缓存下载后播放")
+		}
 		entry, err := p.obtain(loadCtx, song, func(done, total int64) {
 			if total <= 0 {
 				return
@@ -184,12 +235,71 @@ func (p *Player) Play(ctx context.Context, song catalog.Song) {
 	}()
 }
 
+// tryStream 尝试流式播放歌曲；返回 true 表示已接管（成功开始或已报错），
+// 返回 false 表示应回退到完整下载缓存路径。
+func (p *Player) tryStream(gen int, ctx context.Context, song catalog.Song) bool {
+	// 1. 内存环形缓存命中，直接读本地文件（没有等待，也支持精确 seek）。
+	if entry, ok := p.ringGet(song.Key()); ok {
+		file, err := prepareAudio(ctx, entry.path, entry.ext)
+		if err == nil {
+			if entry.note != "" {
+				p.setSwap(gen, entry.note)
+			}
+			p.start(gen, file)
+			return true
+		}
+	}
+
+	url, ext, note, swapped, err := p.resolve(ctx, song)
+	if err != nil {
+		p.fail(gen, "解析播放地址失败: "+err.Error())
+		return true
+	}
+	if note != "" {
+		p.setSwap(gen, note)
+	}
+	playExt := song.Ext
+	if swapped {
+		playExt = ext
+	}
+	playExt = normalizeExt(playExt, url)
+
+	// 2. 磁盘上已有完整缓存，直接本地文件播放。
+	if p.cache != nil {
+		if path, ok := p.cache.Lookup(song.Key(), playExt); ok {
+			if file, perr := prepareAudio(ctx, path, playExt); perr == nil {
+				p.ringPut(song.Key(), ringEntry{path: file.path, ext: file.kind, note: note, swapped: swapped})
+				p.start(gen, file)
+				return true
+			}
+		}
+	}
+
+	// 3. 直接流式播放：边下载、边解码、边写缓存。
+	p.setMessage(gen, "流式播放 · 边下边播")
+	src := newStreamSource(url, playExt, time.Duration(song.Duration)*time.Second, p.cache, song.Key())
+	if err := src.open(0); err != nil {
+		_ = src.Close()
+		return false
+	}
+	if gen != p.currentGen() {
+		_ = src.Close()
+		return true
+	}
+	p.startStreamer(gen, src, src.format, src.kind)
+	return true
+}
+
 func (p *Player) start(gen int, file audioFile) {
 	streamer, format, err := decode(file.path, file.kind)
 	if err != nil {
 		p.fail(gen, err.Error())
 		return
 	}
+	p.startStreamer(gen, streamer, format, file.kind)
+}
+
+func (p *Player) startStreamer(gen int, streamer beep.StreamSeekCloser, format beep.Format, kind string) {
 	if gen != p.currentGen() {
 		_ = streamer.Close()
 		return
@@ -215,7 +325,7 @@ func (p *Player) start(gen int, file audioFile) {
 	p.total = streamer.Len()
 	p.state = StatePlaying
 	p.message = ""
-	p.engine = strings.ToUpper(file.kind)
+	p.engine = strings.ToUpper(kind)
 	p.mu.Unlock()
 }
 

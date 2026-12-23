@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/store"
@@ -47,6 +47,8 @@ func (a *App) SetCoverArt(enabled bool) {
 	a.coverLines = map[string][]string{}
 	a.coverTried = map[string]bool{}
 	a.coverFailAt = map[string]time.Time{}
+	a.itermB64 = nil
+	a.setOverlaySeq("")
 }
 
 // coverMsg 是异步取回封面图的结果，失败时静默退回字符封面。

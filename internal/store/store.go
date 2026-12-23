@@ -10,7 +10,7 @@ import (
 )
 
 // schemaVersion 与 migrations 一一对应，升级时追加新版本即可。
-const schemaVersion = 1
+const schemaVersion = 2
 
 var migrations = []string{
 	`CREATE TABLE IF NOT EXISTS history (
@@ -40,6 +40,11 @@ var migrations = []string{
 		key   TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	);`,
+	`CREATE TABLE IF NOT EXISTS search_history (
+		keyword     TEXT PRIMARY KEY,
+		searched_at INTEGER NOT NULL
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_search_history_searched ON search_history(searched_at DESC);`,
 }
 
 // Store 是 SQLite 存储的薄封装。

@@ -2,33 +2,37 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"unicode"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // 配色：深色终端以深空蓝紫为底，主色紫罗兰，辅以玫红与青色做渐变。
-// 亮色/暗色终端各一套。
+// 亮色/暗色终端各一套；终端回报背景色后由 applyTheme 在运行时切换。
 var (
-	colorAccent    = lipgloss.AdaptiveColor{Light: "#5B3FD9", Dark: "#9B8CFF"}
-	colorAccent2   = lipgloss.AdaptiveColor{Light: "#BE2775", Dark: "#F472B6"}
-	colorCyan      = lipgloss.AdaptiveColor{Light: "#0369A1", Dark: "#38BDF8"}
-	colorGreen     = lipgloss.AdaptiveColor{Light: "#047857", Dark: "#34D399"}
-	colorRed       = lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#F87171"}
-	colorAmber     = lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"}
-	colorText      = lipgloss.AdaptiveColor{Light: "#1E2433", Dark: "#E6E9F2"}
-	colorMuted     = lipgloss.AdaptiveColor{Light: "#586174", Dark: "#9AA3B8"}
-	colorFaint     = lipgloss.AdaptiveColor{Light: "#8B93A5", Dark: "#636B82"}
-	colorBorder    = lipgloss.AdaptiveColor{Light: "#D3D8E2", Dark: "#2B3144"}
-	colorBorderHi  = lipgloss.AdaptiveColor{Light: "#7C6BE0", Dark: "#5B4BB8"}
-	colorSelect    = lipgloss.AdaptiveColor{Light: "#E9E3FF", Dark: "#2A2456"}
-	colorSelText   = lipgloss.AdaptiveColor{Light: "#2B1B82", Dark: "#FFFFFF"}
-	colorSelSub    = lipgloss.AdaptiveColor{Light: "#4B3B9A", Dark: "#D6CFFA"}
-	colorSurface2  = lipgloss.AdaptiveColor{Light: "#E2E6F0", Dark: "#222739"}
-	colorOnAccent  = lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#14111F"}
-	colorSidebarBg = lipgloss.AdaptiveColor{Light: "#F1F3F9", Dark: "#12151F"}
+	colorAccent   color.Color
+	colorAccent2  color.Color
+	colorGreen    color.Color
+	colorRed      color.Color
+	colorAmber    color.Color
+	colorText     color.Color
+	colorMuted    color.Color
+	colorFaint    color.Color
+	colorBorder   color.Color
+	colorBorderHi color.Color
+	colorSelect   color.Color
+	colorSelText  color.Color
+	colorSelSub   color.Color
+	colorSurface2 color.Color
+	colorOnAccent color.Color
+	colorSilver   color.Color
+	colorBronze   color.Color
+	colorLyric    color.Color
+	colorKeyFg    color.Color
+	colorKeyBg    color.Color
 )
 
 // rgb 是渐变色标。
@@ -43,42 +47,104 @@ var (
 )
 
 var (
-	styleTabOn    = lipgloss.NewStyle().Bold(true).Foreground(colorOnAccent).Background(colorAccent).Padding(0, 1)
-	styleTabOff   = lipgloss.NewStyle().Foreground(colorMuted).Padding(0, 1)
-	styleSelected = lipgloss.NewStyle().Background(colorSelect).Foreground(colorSelText).Bold(true)
-	stylePlaying  = lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
-	styleMuted    = lipgloss.NewStyle().Foreground(colorMuted)
-	styleFaint    = lipgloss.NewStyle().Foreground(colorFaint)
-	styleAccent   = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
-	stylePink     = lipgloss.NewStyle().Foreground(colorAccent2)
-	styleCyan     = lipgloss.NewStyle().Foreground(colorCyan)
-	styleError    = lipgloss.NewStyle().Foreground(colorRed)
-	styleNotice   = lipgloss.NewStyle().Foreground(colorGreen)
-	styleText     = lipgloss.NewStyle().Foreground(colorText)
-	styleBold     = lipgloss.NewStyle().Foreground(colorText).Bold(true)
-	styleBarOn    = lipgloss.NewStyle().Foreground(colorAccent)
-	styleBarOff   = lipgloss.NewStyle().Foreground(colorFaint)
-	styleBorder   = lipgloss.NewStyle().Foreground(colorBorder)
-	styleBorderHi = lipgloss.NewStyle().Foreground(colorBorderHi)
-	styleHelpBox  = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorAccent).
-			Padding(1, 2)
-	styleSectionTitle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
-	styleColHead      = lipgloss.NewStyle().Foreground(colorFaint).Bold(true)
-	styleLyric        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#B8BFD0"})
-	styleLyricBand    = lipgloss.NewStyle().
-				Foreground(colorOnAccent).
-				Background(colorAccent).
-				Bold(true)
-	styleTitlePill = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#FFFFFF"}).
-			Background(colorAccent).
-			Bold(true).
-			Padding(0, 2)
-	styleKeyCap   = lipgloss.NewStyle().Foreground(colorAccent).Background(colorSurface2).Bold(true)
-	styleMetaChip = lipgloss.NewStyle().Foreground(colorMuted).Background(colorSurface2).Padding(0, 1)
+	styleTabOn        lipgloss.Style
+	styleTabOff       lipgloss.Style
+	styleSelected     lipgloss.Style
+	stylePlaying      lipgloss.Style
+	styleMuted        lipgloss.Style
+	styleFaint        lipgloss.Style
+	styleAccent       lipgloss.Style
+	stylePink         lipgloss.Style
+	styleError        lipgloss.Style
+	styleNotice       lipgloss.Style
+	styleText         lipgloss.Style
+	styleBold         lipgloss.Style
+	styleBarOff       lipgloss.Style
+	styleBorder       lipgloss.Style
+	styleBorderHi     lipgloss.Style
+	styleHelpBox      lipgloss.Style
+	styleSectionTitle lipgloss.Style
+	styleColHead      lipgloss.Style
+	styleLyric        lipgloss.Style
+	styleLyricBand    lipgloss.Style
+	styleTitlePill    lipgloss.Style
+	styleKeyCap       lipgloss.Style
+	styleMetaChip     lipgloss.Style
 )
+
+// applyTheme 按终端背景明暗重建整套配色与样式。
+// 亮色/暗色各一套色值，避免依赖会抢读 stdin 的全局探测。
+func applyTheme(dark bool) {
+	pick := func(light, darkHex string) color.Color {
+		if dark {
+			return lipgloss.Color(darkHex)
+		}
+		return lipgloss.Color(light)
+	}
+	colorAccent = pick("#5B3FD9", "#A78BFA")
+	colorAccent2 = pick("#BE2775", "#F472B6")
+	colorGreen = pick("#047857", "#4ADE80")
+	colorRed = pick("#B91C1C", "#FB7185")
+	colorAmber = pick("#B45309", "#FBBF24")
+	// 正文用带蓝紫调的柔和浅色，避免大面积纯白刺眼。
+	colorText = pick("#2B3148", "#D4DAF0")
+	colorMuted = pick("#59627E", "#9BA4C4")
+	colorFaint = pick("#868EA8", "#737C9E")
+	// 边框从原先几乎看不见的暗灰改成更清晰的靛蓝，聚焦时切到亮紫罗兰。
+	colorBorder = pick("#C2C9E0", "#3F466E")
+	colorBorderHi = pick("#6D5BD0", "#A78BFA")
+	colorSelect = pick("#EAE3FF", "#2D2966")
+	colorSelText = pick("#2B1B82", "#ECE8FF")
+	colorSelSub = pick("#4B3B9A", "#C9C1F5")
+	colorSurface2 = pick("#E5E9F5", "#232A44")
+	colorOnAccent = pick("#FBF9FF", "#171225")
+	colorSilver = pick("#64748B", "#C0CAE0")
+	colorBronze = pick("#B45309", "#E8A07A")
+	colorLyric = pick("#3C465C", "#BEC7E8")
+	// 键帽用冰蓝文字 + 深蓝底，和柔紫正文、粉/紫边框区分开。
+	colorKeyFg = pick("#0E6E8C", "#7DD3FC")
+	colorKeyBg = pick("#D9EEF7", "#1C2C4A")
+
+	styleTabOn = lipgloss.NewStyle().Bold(true).Foreground(colorOnAccent).Background(colorAccent).Padding(0, 1)
+	styleTabOff = lipgloss.NewStyle().Foreground(colorMuted).Padding(0, 1)
+	styleSelected = lipgloss.NewStyle().Background(colorSelect).Foreground(colorSelText).Bold(true)
+	stylePlaying = lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
+	styleMuted = lipgloss.NewStyle().Foreground(colorMuted)
+	styleFaint = lipgloss.NewStyle().Foreground(colorFaint)
+	styleAccent = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	stylePink = lipgloss.NewStyle().Foreground(colorAccent2)
+	styleError = lipgloss.NewStyle().Foreground(colorRed)
+	styleNotice = lipgloss.NewStyle().Foreground(colorGreen)
+	styleText = lipgloss.NewStyle().Foreground(colorText)
+	styleBold = lipgloss.NewStyle().Foreground(pick("#23283D", "#E2E5FA")).Bold(true)
+	styleBarOff = lipgloss.NewStyle().Foreground(colorFaint)
+	styleBorder = lipgloss.NewStyle().Foreground(colorBorder)
+	styleBorderHi = lipgloss.NewStyle().Foreground(colorBorderHi)
+	styleHelpBox = lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(colorAccent2).
+		Padding(1, 2)
+	styleSectionTitle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	styleColHead = lipgloss.NewStyle().Foreground(colorFaint).Bold(true)
+	styleLyric = lipgloss.NewStyle().Foreground(colorLyric)
+	styleLyricBand = lipgloss.NewStyle().
+		Foreground(colorOnAccent).
+		Background(colorAccent).
+		Bold(true)
+	styleTitlePill = lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#F8F5FF")).
+		Background(colorAccent).
+		Bold(true).
+		Padding(0, 2)
+	styleKeyCap = lipgloss.NewStyle().Foreground(colorKeyFg).Background(colorKeyBg).Bold(true)
+	styleMetaChip = lipgloss.NewStyle().Foreground(colorMuted).Background(colorSurface2).Padding(0, 1)
+
+	applySourcePalettes(dark)
+}
+
+func init() {
+	applyTheme(true)
+}
 
 // metaChip 把一段元信息（更新频率、曲目数、播放量）渲染成浅底胶囊。
 func metaChip(s string) string {
@@ -281,7 +347,7 @@ func keyHints(pairs ...string) string {
 	var parts []string
 	for i := 0; i+1 < len(pairs); i += 2 {
 		key := styleKeyCap.Render(" " + pairs[i] + " ")
-		label := styleFaint.Render(" " + pairs[i+1])
+		label := styleMuted.Render(" " + pairs[i+1])
 		parts = append(parts, key+label)
 	}
 	return strings.Join(parts, "  ")
@@ -290,28 +356,38 @@ func keyHints(pairs ...string) string {
 // ---- 来源配色 ----
 
 type sourcePalette struct {
-	fg lipgloss.AdaptiveColor
-	bg lipgloss.AdaptiveColor
+	fg color.Color
+	bg color.Color
 }
 
-var sourcePalettes = map[string]sourcePalette{
-	"kugou":    {fg: lipgloss.AdaptiveColor{Light: "#0369A1", Dark: "#7DD3FC"}, bg: lipgloss.AdaptiveColor{Light: "#E0F2FE", Dark: "#12324A"}},
-	"netease":  {fg: lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#FCA5A5"}, bg: lipgloss.AdaptiveColor{Light: "#FEE2E2", Dark: "#43191D"}},
-	"qq":       {fg: lipgloss.AdaptiveColor{Light: "#047857", Dark: "#6EE7B7"}, bg: lipgloss.AdaptiveColor{Light: "#D1FAE5", Dark: "#0F3A2E"}},
-	"kuwo":     {fg: lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FCD34D"}, bg: lipgloss.AdaptiveColor{Light: "#FEF3C7", Dark: "#3E2F0E"}},
-	"migu":     {fg: lipgloss.AdaptiveColor{Light: "#BE185D", Dark: "#F9A8D4"}, bg: lipgloss.AdaptiveColor{Light: "#FCE7F3", Dark: "#3F1A30"}},
-	"soda":     {fg: lipgloss.AdaptiveColor{Light: "#0E7490", Dark: "#67E8F9"}, bg: lipgloss.AdaptiveColor{Light: "#CFFAFE", Dark: "#0E343D"}},
-	"bilibili": {fg: lipgloss.AdaptiveColor{Light: "#BE123C", Dark: "#FDA4AF"}, bg: lipgloss.AdaptiveColor{Light: "#FFE4E6", Dark: "#401D27"}},
-}
+var (
+	sourcePalettes map[string]sourcePalette
+	defaultPalette sourcePalette
+	accentPalette  sourcePalette
+)
 
-var defaultPalette = sourcePalette{
-	fg: lipgloss.AdaptiveColor{Light: "#475569", Dark: "#CBD5E1"},
-	bg: lipgloss.AdaptiveColor{Light: "#E2E8F0", Dark: "#252A3A"},
-}
-
-var accentPalette = sourcePalette{
-	fg: lipgloss.AdaptiveColor{Light: "#5B3FD9", Dark: "#C4B5FD"},
-	bg: lipgloss.AdaptiveColor{Light: "#EDE9FE", Dark: "#2B2557"},
+// applySourcePalettes 按终端背景明暗重建各来源的强调色与胶囊底色。
+func applySourcePalettes(dark bool) {
+	pick := func(lightHex, darkHex string) color.Color {
+		if dark {
+			return lipgloss.Color(darkHex)
+		}
+		return lipgloss.Color(lightHex)
+	}
+	pal := func(lfg, dfg, lbg, dbg string) sourcePalette {
+		return sourcePalette{fg: pick(lfg, dfg), bg: pick(lbg, dbg)}
+	}
+	sourcePalettes = map[string]sourcePalette{
+		"kugou":    pal("#0369A1", "#7DD3FC", "#E0F2FE", "#12324A"),
+		"netease":  pal("#B91C1C", "#FCA5A5", "#FEE2E2", "#43191D"),
+		"qq":       pal("#047857", "#6EE7B7", "#D1FAE5", "#0F3A2E"),
+		"kuwo":     pal("#B45309", "#FCD34D", "#FEF3C7", "#3E2F0E"),
+		"migu":     pal("#BE185D", "#F9A8D4", "#FCE7F3", "#3F1A30"),
+		"soda":     pal("#0E7490", "#67E8F9", "#CFFAFE", "#0E343D"),
+		"bilibili": pal("#BE123C", "#FDA4AF", "#FFE4E6", "#401D27"),
+	}
+	defaultPalette = pal("#475569", "#CBD5E1", "#E2E8F0", "#252A3A")
+	accentPalette = pal("#5B3FD9", "#C4B5FD", "#EDE9FE", "#2B2557")
 }
 
 func paletteFor(sourceID string) sourcePalette {

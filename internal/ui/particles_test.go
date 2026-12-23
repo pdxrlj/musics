@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"music_demo/internal/media"
 )
@@ -141,14 +141,14 @@ func TestMouseDragSeeksProgressBar(t *testing.T) {
 	}
 
 	// 渲染一次，让 View 登记播放页进度条几何。
-	_ = app.View()
+	_ = app.viewContent()
 	bar := app.nowBar
 	if bar.row <= 0 || bar.x1 <= bar.x0 {
 		t.Fatalf("播放页进度条几何未登记：%+v", bar)
 	}
 
 	mid := (bar.x0 + bar.x1) / 2
-	app.handleMouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: mid, Y: bar.row})
+	app.handleMouse(tea.MouseClickMsg{Button: tea.MouseLeft, X: mid, Y: bar.row})
 	if app.drag == nil {
 		t.Fatal("按下进度条应进入拖动状态")
 	}
@@ -156,12 +156,12 @@ func TestMouseDragSeeksProgressBar(t *testing.T) {
 		t.Fatal("点进度条不应触发『点内容区返回』")
 	}
 
-	app.handleMouse(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft, X: bar.x1, Y: bar.row})
+	app.handleMouse(tea.MouseMotionMsg{Button: tea.MouseLeft, X: bar.x1, Y: bar.row})
 	if app.drag == nil {
 		t.Fatal("拖动过程中应保持拖动状态")
 	}
 
-	app.handleMouse(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: bar.x1, Y: bar.row})
+	app.handleMouse(tea.MouseReleaseMsg{Button: tea.MouseLeft, X: bar.x1, Y: bar.row})
 	if app.drag != nil {
 		t.Fatal("松手应清除拖动状态")
 	}
@@ -192,11 +192,11 @@ func TestNowKeyArrowSeeksKeepsPageOpen(t *testing.T) {
 	app.now = nowPane{open: true, song: song}
 	app.status = media.Status{State: media.StatePlaying, Song: &song, Position: 20 * time.Second, Duration: 260 * time.Second}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRight})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if !app.now.open {
 		t.Fatal("播放页上按 → 不应关闭页面")
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if !app.now.open {
 		t.Fatal("播放页上按 ← 不应关闭页面")
 	}
@@ -208,11 +208,11 @@ func TestRankArrowKeysStillSwitchFocus(t *testing.T) {
 	app.tab = TabRank
 	app.rank.focus = 0
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyRight})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
 	if app.rank.focus != 1 {
 		t.Fatalf("排行榜页按 → 应切到右栏，focus=%d", app.rank.focus)
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if app.rank.focus != 0 {
 		t.Fatalf("排行榜页按 ← 应切到左栏，focus=%d", app.rank.focus)
 	}

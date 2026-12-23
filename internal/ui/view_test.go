@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -15,6 +15,10 @@ import (
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()
+	// 测试环境本身可能跑在 WezTerm 里，清掉终端环境让协议探测结果确定。
+	t.Setenv("TERM_PROGRAM", "")
+	t.Setenv("WEZTERM_EXECUTABLE", "")
+	t.Setenv("MUX", "")
 
 	db, err := store.Open(filepath.Join(t.TempDir(), "ui.db"))
 	if err != nil {
@@ -25,8 +29,6 @@ func newTestApp(t *testing.T) *App {
 	app := New(catalog.New(), db, media.NewPlayer(catalog.New(), nil, 0.5))
 	app.width = 110
 	app.height = 34
-	// 测试环境可能运行在 WezTerm 里，固定为 false 让图像补发测试结果确定。
-	app.imgCellBound = false
 	return app
 }
 
@@ -68,7 +70,7 @@ func TestViewFitsTerminalWidth(t *testing.T) {
 	tabs := []Tab{TabSearch, TabRank, TabHistory, TabFavorites}
 	for _, tab := range tabs {
 		app.tab = tab
-		lines := strings.Split(app.View(), "\n")
+		lines := strings.Split(app.viewContent(), "\n")
 		if len(lines) != app.height {
 			t.Fatalf("tab=%v 行数应为 %d，实际 %d", tab, app.height, len(lines))
 		}
@@ -84,7 +86,7 @@ func TestViewWithEmptyState(t *testing.T) {
 	app := newTestApp(t)
 	for _, tab := range []Tab{TabSearch, TabRank, TabHistory, TabFavorites} {
 		app.tab = tab
-		out := app.View()
+		out := app.viewContent()
 		if strings.TrimSpace(out) == "" {
 			t.Fatalf("tab=%v 渲染为空", tab)
 		}
@@ -94,7 +96,7 @@ func TestViewWithEmptyState(t *testing.T) {
 func TestHelpOverlayRenders(t *testing.T) {
 	app := newTestApp(t)
 	app.showHelp = true
-	out := app.View()
+	out := app.viewContent()
 	if !strings.Contains(out, "快捷键") {
 		t.Fatal("帮助面板未渲染")
 	}

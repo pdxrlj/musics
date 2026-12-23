@@ -138,6 +138,19 @@ func TestCacheFetchReportsHTTPError(t *testing.T) {
 	}
 }
 
+// TestAudioHeadersAddsBilibiliReferer 回归：B 站音频 CDN 不带 Referer 会返回 403。
+func TestAudioHeadersAddsBilibiliReferer(t *testing.T) {
+	if ref := audioHeaders("https://upos-sz-estghw.bilivideo.com/upgcxcode/x.m4s?e=1")["Referer"]; ref != "https://www.bilibili.com/" {
+		t.Fatalf("B 站 CDN 下载需要 Referer，实际 %q", ref)
+	}
+	if _, ok := audioHeaders("https://ws.stream.qqmusic.qq.com/x.mp3")["Referer"]; ok {
+		t.Fatal("其它来源不应附加 B 站 Referer")
+	}
+	if ua := audioHeaders("https://x/a.mp3")["User-Agent"]; ua == "" {
+		t.Fatal("应始终带 User-Agent")
+	}
+}
+
 // TestPrepareAudioSniffsRealFormat 校验声明格式与文件内容不一致时按真实格式解码。
 func TestPrepareAudioSniffsRealFormat(t *testing.T) {
 	dir := t.TempDir()

@@ -75,8 +75,12 @@ func sniffKind(path string) string {
 	if n < 4 && err != nil {
 		return ""
 	}
-	head = head[:n]
+	return sniffKindBytes(head[:n])
+}
 
+// sniffKindBytes 按文件头字节识别真实格式，识别不出时返回空串。
+func sniffKindBytes(head []byte) string {
+	n := len(head)
 	switch {
 	case bytes.HasPrefix(head, []byte("fLaC")):
 		return "flac"

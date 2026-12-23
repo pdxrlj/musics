@@ -2,18 +2,33 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/media"
 )
 
-// View 渲染整个界面：左侧导航 + 主内容区 + 两行播放条 + 状态栏。
-func (a *App) View() string {
+// View 渲染整个界面并按 Bubble Tea v2 声明式视图设置全屏、鼠标、窗口标题与封面图层。
+func (a *App) View() tea.View {
+	content := a.viewContent()
+	v := tea.NewView(content)
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion // 开启鼠标：点标签、点行、滚轮、拖进度条
+	v.WindowTitle = "music-tui"
+	if len(a.frameImages) > 0 && !a.conptyIterm() {
+		v.Images = append([]tea.Image(nil), a.frameImages...)
+	}
+	return v
+}
+
+// viewContent 渲染整个界面：左侧导航 + 主内容区 + 两行播放条 + 状态栏。
+func (a *App) viewContent() string {
 	if a.width <= 0 || a.height <= 0 {
 		return "正在加载 ..."
 	}
@@ -179,7 +194,7 @@ func (a *App) viewSidebar(w, h int) []string {
 	if a.navFocus {
 		lines = append(lines, padStyled(" "+styleAccent.Render(truncate("j/k 切页 · 右进入", w-2)), w))
 	} else {
-		lines = append(lines, padStyled(" "+styleFaint.Render(truncate("1-5 / tab 切页", w-2)), w))
+		lines = append(lines, padStyled(" "+styleFaint.Render(truncate("1-6 / tab 切页", w-2)), w))
 	}
 
 	bottom := a.sidebarBottom(w)
@@ -295,6 +310,8 @@ func (a *App) viewMain(w, h int) string {
 		content = a.viewRank(w, h)
 	case a.tab == TabHistory:
 		content = a.viewLibrary(w, h, &a.history)
+	case a.tab == TabSettings:
+		content = a.viewSettings(w, h)
 	default:
 		content = a.viewLibrary(w, h, &a.favs)
 	}
@@ -340,6 +357,9 @@ func (a *App) searchHeroArtW(innerW, rows int) int {
 
 // searchHeroRect 返回搜索页预览区左侧封面在整屏里的命中范围，供鼠标换源。
 func (a *App) searchHeroRect() (x0, x1, y0, y1 int, ok bool) {
+	if a.searchShowingSuggestions() {
+		return 0, 0, 0, 0, false
+	}
 	heroRows := a.searchHeroRows()
 	if heroRows <= 0 {
 		return 0, 0, 0, 0, false
@@ -369,6 +389,10 @@ func (a *App) viewSearch(w, h int) string {
 	}
 	sortText := "排序 " + a.search.sortMode.Label() + a.search.sortMode.Arrow(a.search.sortDesc)
 	right := styleMuted.Render(sortText) + styleFaint.Render("  o 换字段 · O 方向") + " "
+	showSuggestions := a.searchShowingSuggestions()
+	if showSuggestions {
+		right = styleMuted.Render("搜索建议") + styleFaint.Render("  ↑/↓ 选择 · enter 搜索") + " "
+	}
 	lines = append(lines, a.viewPageHeader("搜索", sub, right, w))
 
 	body := h - 1
@@ -377,16 +401,84 @@ func (a *App) viewSearch(w, h int) string {
 	}
 	// 搜索输入面板（3 行）
 	inputLine := " " + a.search.input.View()
-	hint := keyHints("enter", "搜索", "esc", "退出")
+	hint := keyHints("/", "输入", "enter", "播放", "s", "换源")
+	if a.search.focus {
+		hint = keyHints("enter", "搜索", "esc", "退出输入", "↑/↓", "建议")
+		if showSuggestions {
+			hint = keyHints("↑/↓", "选择", "enter", "搜索", "esc", "退出输入")
+		}
+	} else if showSuggestions {
+		hint = keyHints("j/k", "选择", "enter", "搜索", "d", "删除历史", "c", "清空")
+	}
 	if gap := (w - 2) - styledWidth(inputLine) - styledWidth(hint) - 1; gap >= 1 {
 		inputLine += spaces(gap) + hint
 	}
-	lines = append(lines, panelLines("搜索", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
+	lines = append(lines, panelLines("搜索框", "", []string{padStyled(inputLine, w-2)}, w, 3, a.search.focus)...)
 
-	// 结果面板
+	// 结果面板 / 搜索建议面板
 	panelH := body - 3
-	lines = append(lines, a.searchResultPanel(w, panelH)...)
+	if showSuggestions {
+		lines = append(lines, a.searchSuggestionPanel(w, panelH)...)
+	} else {
+		lines = append(lines, a.searchResultPanel(w, panelH)...)
+	}
 	return strings.Join(lines, "\n")
+}
+
+// searchSuggestionPanel 渲染搜索建议（历史 + 热门推荐）：上下选、回车搜索、d 删历史、c 清空。
+func (a *App) searchSuggestionPanel(w, panelH int) []string {
+	items := a.suggestions()
+	visible := maxInt(panelH-2, 1)
+	start, end := scrollWindow(&a.search.suggestSel, &a.search.suggestOff, len(items), visible)
+	ox, oy := a.mainOrigin()
+	// 页头 1 + 搜索框 3 + 面板顶边 1 = 5，第一行在 oy+6。
+	a.search.suggestGeom = suggestionGeom{x0: ox, x1: ox + w - 1, y0: oy + 6, count: end - start, start: start}
+	inner := make([]string, 0, visible)
+	for i := 0; i < visible; i++ {
+		if i < end-start {
+			idx := start + i
+			inner = append(inner, a.renderSuggestionRow(items[idx], idx+1, idx == a.search.suggestSel, w-2))
+		} else {
+			inner = append(inner, "")
+		}
+	}
+	title := "搜索建议"
+	switch {
+	case len(a.search.history) == 0 && len(a.search.hotWords) > 0:
+		title = "热门推荐"
+	case len(a.search.history) > 0 && len(a.search.hotWords) == 0:
+		title = "搜索历史"
+	}
+	right := strconv.Itoa(len(items)) + " 条"
+	return panelLines(title, right, inner, w, panelH, !a.search.focus || a.search.suggestBrowsing)
+}
+
+// renderSuggestionRow 渲染一条搜索建议，宽度恰为 width。
+func (a *App) renderSuggestionRow(item searchSuggestion, rank int, selected bool, width int) string {
+	rankW := 4
+	tagW := 4
+	kwW := maxInt(width-2-rankW-1-1-tagW, 4)
+	keyword := truncate(item.keyword, kwW)
+	tag := "历史"
+	if item.hot {
+		tag = "热门"
+	}
+	if selected {
+		bg := colorSelect
+		var b strings.Builder
+		b.WriteString(paint("▌ ", colorSelText, true, bg, true))
+		b.WriteString(paint(padLeft(strconv.Itoa(rank), rankW), colorSelSub, false, bg, true))
+		b.WriteString(paint(" "+padRight(keyword, kwW), colorSelText, true, bg, true))
+		b.WriteString(paint(" "+padRight(tag, tagW), colorSelSub, false, bg, true))
+		return padStyled(b.String(), width)
+	}
+	tagSt := styleAccent
+	if item.hot {
+		tagSt = stylePink
+	}
+	return padStyled(styleFaint.Render("  "+padLeft(strconv.Itoa(rank), rankW))+
+		" "+styleText.Render(padRight(keyword, kwW))+
+		" "+tagSt.Render(padRight(tag, tagW)), width)
 }
 
 func (a *App) searchResultPanel(w, panelH int) []string {
@@ -444,8 +536,12 @@ func (a *App) searchHero(innerW, rows int) []string {
 			keyHints("s", "换源", "/", "输入", "enter", "播放", "i", "详情"),
 		}
 	}
+	// 信息块在封面高度内垂直居中，别让下方空出一大块。
 	for i := range info {
 		info[i] = truncate(info[i], infoW)
+	}
+	if padTop := (rows - len(info)) / 2; padTop > 0 {
+		info = append(make([]string, padTop), info...)
 	}
 	out := make([]string, 0, rows)
 	for i, row := range joinCover(info, art, 2) {
@@ -478,11 +574,12 @@ func (a *App) viewSourcePicker(w, h int) string {
 	if a.picker.cursor >= 0 && a.picker.cursor < len(items) {
 		cur = items[a.picker.cursor].name
 	}
-	boxW := clampInt(w*40/100, 26, 40)
+	boxW := clampInt(w*40/100, 28, 40)
 	if boxW > w-4 {
 		boxW = maxInt(w-4, 14)
 	}
-	contentW := maxInt(boxW-4, 8)
+	// Lip Gloss v2 的 Width 包含边框与内边距：边框 2 列 + 左右内边距 4 列。
+	contentW := maxInt(boxW-6, 8)
 	lines := []string{styleSectionTitle.Render(truncate("选择音乐源 · "+cur, contentW)), ""}
 
 	maxRows := maxInt(h-9, 3)
@@ -506,7 +603,7 @@ func (a *App) viewSourcePicker(w, h int) string {
 	_, oy := a.mainOrigin()
 	top := maxInt((h-boxH)/2, 0)
 	a.picker.geom = pickerGeometry{top: oy + top + 4, count: end - start, start: start}
-	box := styleHelpBox.Width(contentW + 4).Render(strings.Join(lines, "\n"))
+	box := styleHelpBox.Width(contentW + 6).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
 }
 
@@ -624,7 +721,7 @@ func (a *App) renderList(list *songList, width, visible int, placeholder string,
 }
 
 // paint 用指定前景/背景/粗细渲染一段文本。
-func paint(s string, fg lipgloss.TerminalColor, bold bool, bg lipgloss.TerminalColor, hasBg bool) string {
+func paint(s string, fg color.Color, bold bool, bg color.Color, hasBg bool) string {
 	st := lipgloss.NewStyle().Foreground(fg)
 	if bold {
 		st = st.Bold(true)
@@ -636,21 +733,21 @@ func paint(s string, fg lipgloss.TerminalColor, bold bool, bg lipgloss.TerminalC
 }
 
 // medalColor 返回榜单前三名的奖牌色：金、银、铜。
-func medalColor(rank int) lipgloss.TerminalColor {
+func medalColor(rank int) color.Color {
 	switch rank {
 	case 1:
 		return colorAmber
 	case 2:
-		return lipgloss.AdaptiveColor{Light: "#64748B", Dark: "#C7D2E0"}
+		return colorSilver
 	case 3:
-		return lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#E08A5B"}
+		return colorBronze
 	}
 	return colorFaint
 }
 
 func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected bool, playing string, showRank bool) string {
 	isPlaying := song.Key() == playing
-	bg := lipgloss.TerminalColor(colorSelect)
+	bg := colorSelect
 
 	marker := "  "
 	if isPlaying {
@@ -705,7 +802,7 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 		b.WriteString(paint("  ", colorText, false, bg, selected))
 	}
 	// 曲名
-	titleFg := lipgloss.TerminalColor(colorText)
+	titleFg := colorText
 	titleBold := false
 	switch {
 	case selected:
@@ -717,7 +814,7 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 	// 歌手
 	if layout.showArtist {
 		b.WriteString(paint(spaces(rowGap), colorMuted, false, bg, selected))
-		artistFg := lipgloss.TerminalColor(colorMuted)
+		artistFg := colorMuted
 		if selected {
 			artistFg = colorSelSub
 		}
@@ -725,7 +822,7 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 		b.WriteString(paint(" ", colorMuted, false, bg, selected))
 	}
 	// 时长
-	durFg := lipgloss.TerminalColor(colorFaint)
+	durFg := colorFaint
 	if selected {
 		durFg = colorSelSub
 	}
@@ -734,7 +831,7 @@ func (a *App) renderRow(song catalog.Song, index int, layout rowLayout, selected
 	if layout.showBadge {
 		b.WriteString(paint(" ", colorMuted, false, bg, selected))
 		if selected {
-			b.WriteString(paint(sourceTag(song.SourceID, song.Badge(), rowBadgeW), colorSelText, false, bg, true))
+			b.WriteString(paint(padRight("● "+truncate(song.Badge(), rowBadgeW-2), rowBadgeW), colorSelText, false, bg, true))
 		} else {
 			b.WriteString(sourceTag(song.SourceID, song.Badge(), rowBadgeW))
 		}
@@ -883,7 +980,11 @@ func (a *App) viewStatusBar() string {
 			body = styleNotice.Render(text)
 		}
 	case a.tab == TabSearch && a.search.focus:
-		body = keyHints("enter", "搜索", "esc", "退回列表", "/", "重新输入")
+		if a.searchShowingSuggestions() {
+			body = keyHints("↑/↓", "选择", "enter", "搜索", "esc", "退出输入")
+		} else {
+			body = keyHints("enter", "搜索", "esc", "退出输入", "tab", "切到排行")
+		}
 	default:
 		body = a.statusHint()
 	}
@@ -952,24 +1053,36 @@ func (a *App) statusHint() string {
 			return keyHints("j/k", "选榜单", "右/enter", "进歌曲", "enter", "播放", "s", "换源", "i", "详情", "?", "帮助")
 		}
 	}
+	if a.tab == TabSettings {
+		if a.width < 60 {
+			return keyHints("↑/↓", "选择", "enter", "执行")
+		}
+		return keyHints("↑/↓", "选择项目", "enter/←→", "执行或切换", "c/C", "清缓存", "r", "刷新")
+	}
 	// 播放中优先显示控制键与播放页入口。
+	if a.tab == TabSearch && a.searchShowingSuggestions() {
+		if a.width < 60 {
+			return keyHints("j/k", "选择", "enter", "搜索", "d", "删除")
+		}
+		return keyHints("j/k", "选建议", "enter", "搜索", "d", "删历史", "c", "清空", "/", "输入")
+	}
 	playing := a.frameStatus().Song != nil
 	switch {
 	case a.width < 60:
 		if playing {
 			return keyHints("space", "暂停", "v", "播放页", "?", "帮助")
 		}
-		return keyHints("1-5", "切换页面", "?", "帮助")
+		return keyHints("1-6", "切换页面", "?", "帮助")
 	case a.width < 96:
 		if playing {
 			return keyHints("space", "暂停", "n/p", "切歌", "v", "播放页", "i", "详情", "?", "帮助")
 		}
-		return keyHints("1-5", "切换页面", "/", "搜索", "enter", "播放", "?", "帮助")
+		return keyHints("1-6", "切换页面", "/", "搜索", "enter", "播放", "?", "帮助")
 	default:
 		if playing {
 			return keyHints("space", "暂停/继续", "n/p", "切歌", "v", "播放页", "i", "详情", "o", "排序", "?", "帮助")
 		}
-		return keyHints("1-5", "切换页面", "/", "搜索", "enter", "播放", "i", "详情", "o", "排序", "?", "帮助")
+		return keyHints("1-6", "切换页面", "/", "搜索", "enter", "播放", "i", "详情", "o", "排序", "?", "帮助")
 	}
 }
 
@@ -977,42 +1090,34 @@ func (a *App) statusHint() string {
 
 func (a *App) viewHelp(w, h int) string {
 	entries := [][2]string{
-		{"1 ~ 5", "切换 推荐 / 搜索 / 排行 / 历史 / 收藏；侧栏焦点下 j/k 也能切换"},
-		{"tab, shift+tab", "循环切换标签页"},
-		{"左 / 右", "推荐/排行页切换栏；左边缘再按左进入侧栏，右/enter 回到内容"},
-		{"/", "聚焦搜索框"},
-		{"enter", "播放选中歌曲（推荐页里逐栏进入）"},
-		{"i / v", "歌曲详情（高清封面 + 信息卡 + 歌词） / 正在播放（全屏封面 + 跟随歌词）"},
-		{"esc", "返回上一步；在主界面连按两次退出（等同 q）"},
-		{"o / O", "搜索结果切换排序字段 / 方向"},
-		{"A", "从列表第一首开始连续播放"},
-		{"a", "把选中歌曲加入播放队列"},
-		{"space", "暂停 / 继续"},
-		{"n / p", "下一首 / 上一首"},
-		{"h / l, [ / ]", "后退 / 前进 5 秒"},
+		{"1-6 / tab", "切换页面 / 循环切换标签页"},
+		{"j/k g/G", "移动光标 / 跳到首尾行"},
+		{"左/右", "切换栏位；最左进入侧栏"},
+		{"enter / i / v", "播放或进下一栏 / 歌曲详情 / 正在播放"},
+		{"space / n / p", "暂停/继续 · 上一首 / 下一首"},
+		{"f / a / A", "收藏 / 加入队列 / 全部播放"},
+		{"h/l [ ]", "后退 / 前进 5 秒"},
 		{"- / =", "音量 -5% / +5%"},
-		{"f", "收藏 / 取消收藏"},
-		{"d", "删除历史 / 取消收藏"},
-		{"c", "清空播放历史"},
-		{"s", "选择音乐源：推荐页与排行页选平台，搜索页选单源或全部"},
-		{"r", "刷新当前列表"},
-		{"g / G", "跳到首行 / 末行；详情页里翻歌词"},
-		{"e", "查看播放失败原因"},
-		{"ctrl+l", "清屏重绘（画面有残影时用）"},
-		{"鼠标", "点导航切页 · 点来源胶囊换平台 · 点行选中 · 双击进详情 · 滚轮滚动 · 点/拖进度条跳转"},
-		{"? / esc", "打开 / 关闭帮助"},
-		{"q, ctrl+c", "退出播放器"},
+		{"esc / q", "返回上一步 / 退出（ctrl+c 同 q）"},
+		{"/ / o / O", "聚焦搜索框 / 切换搜索排序字段与方向"},
+		{"s / r", "选择音乐源 / 刷新当前列表"},
+		{"d / c / e / ?", "删除历史或取消收藏 / 清空历史 / 失败原因 / 帮助"},
+		{"ctrl+l / 鼠标", "清屏重绘 / 点选 · 滚轮 · 拖进度条 · 双击进详情"},
 	}
 
-	keyW := 16
-	if w < 60 {
-		keyW = 8
-	}
-	lines := []string{"快捷键", ""}
+	keyW := 0
 	for _, entry := range entries {
-		lines = append(lines, styleAccent.Render(padRight(entry[0], keyW))+" "+entry[1])
+		if kw := textWidth(entry[0]); kw > keyW {
+			keyW = kw
+		}
 	}
-	lines = append(lines, "", styleFaint.Render("当前封面渲染："+a.imgProto.label()+"（--image kitty/quadrant/off 可切换）"))
+	lines := make([]string, 0, len(entries)+3)
+	lines = append(lines, "快捷键")
+	for _, entry := range entries {
+		key := styleKeyCap.Render(" " + padRight(entry[0], keyW) + " ")
+		lines = append(lines, key+" "+styleText.Render(entry[1]))
+	}
+	lines = append(lines, styleFaint.Render("当前封面渲染："+a.imgProto.label()+"（--image kitty/quadrant/off 可切换）"))
 
 	box := overlayBox(styleAccent, lines, w, h)
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
@@ -1075,8 +1180,8 @@ func overlayBox(head lipgloss.Style, lines []string, w, h int) string {
 	if len(body) > 0 {
 		body[0] = head.Render(body[0])
 	}
-	// lipgloss 的 Width 含 Padding，需额外加左右内边距（2+2）。
-	return styleHelpBox.Width(width + 4).Render(strings.Join(body, "\n"))
+	// Lip Gloss v2 的 Width 含边框（2）与左右内边距（4），总宽 = 内容宽 + 6。
+	return styleHelpBox.Width(width + 6).Render(strings.Join(body, "\n"))
 }
 
 // ---- 小工具 ----

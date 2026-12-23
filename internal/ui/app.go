@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -27,9 +27,10 @@ const (
 	TabRank
 	TabHistory
 	TabFavorites
+	TabSettings
 )
 
-var tabTitles = []string{"推荐", "搜索", "排行", "历史", "收藏"}
+var tabTitles = []string{"推荐", "搜索", "排行", "历史", "收藏", "设置"}
 
 // App 是 bubbletea 的根 Model。
 // playerControl 是界面用到的播放器能力；抽成接口方便测试替换。
@@ -90,15 +91,11 @@ type App struct {
 	discoverGeom  discoverGeom
 	rankGeom      rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
 	artReqs       []artRequest
-	imgProto      imageProtocol           // 终端封面图渲染协议
-	imgCellBound  bool                    // 终端是否把 Kitty 图像绑在单元格上（如 WezTerm），重绘覆盖行后需补发
-	imgPlaced     map[string]imgPlacement // Kitty / iTerm2 模式下当前已画在终端上的图（按槽位记录）
-	imgPrevLines  []string                // 上一帧去掉哨兵后的行内容，用于判断图像是否被重绘覆盖
-	imgNextID     int
-	artMu         sync.Mutex        // 保护 imgPlaced / imgPrevLines / artPending（渲染 goroutine 与 View 共享）
-	artPending    *artCommit        // 本帧待提交的放置状态，真正写出终端时才生效
-	artNonce      int               // 每次发图递增，保证帧尾控制序列与上一帧不同（见 applyArtOverlay）
-	kittyB64      map[string]string // 按 key+尺寸缓存的 PNG base64，补发时免重新编码
+	frameImages   []tea.Image       // 本帧要叠加的高清封面，由 View() 交给 Bubble Tea v2 绘制
+	imgProto      imageProtocol     // 终端封面图渲染协议
+	overlaySeq    string            // WezTerm/ConPTY 专用：每帧写完后追加的 iTerm2 发图序列
+	overlayMu     sync.Mutex        // 保护 overlaySeq（渲染 goroutine 与输出 writer 共享）
+	itermB64      map[string]string // iTerm2 发图 base64 缓存，按 key+尺寸
 	drag          *dragState        // 正在拖动进度条时的会话状态
 	tabStack      []Tab             // 标签页来路，供 esc 回退
 	navFocus      bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
@@ -117,6 +114,11 @@ type App struct {
 	lastSwap   string
 	finishedKy string
 
+	streaming      bool // true=流式播放（边下边播），false=完整下载缓存后播放
+	settingsCursor int  // 设置页当前选中的配置项
+	cacheStats     media.CacheStats
+	coverStats     dirStats
+
 	// status 是渲染前抓取的播放状态快照，一帧内只取一次。
 	status media.Status
 }
@@ -127,10 +129,6 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 	input.Prompt = "› "
 	input.Placeholder = "输入歌名 / 歌手，回车搜索"
 	input.CharLimit = 64
-	input.PromptStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
-	input.PlaceholderStyle = lipgloss.NewStyle().Foreground(colorFaint)
-	input.TextStyle = lipgloss.NewStyle().Foreground(colorText)
-	input.Cursor.Style = lipgloss.NewStyle().Foreground(colorAccent2)
 
 	sources := cat.Sources()
 	var rankSources []*catalog.Source
@@ -156,8 +154,15 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 	if st != nil {
 		needRankHint = st.Setting("hint_rank") != "1"
 	}
+	streaming := true
+	if st != nil && st.Setting("streaming") == "0" {
+		streaming = false
+	}
+	if player != nil {
+		player.SetStreaming(streaming)
+	}
 
-	return &App{
+	app := &App{
 		cat:             cat,
 		store:           st,
 		player:          player,
@@ -179,9 +184,37 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 		coverUse:        map[string]int64{},
 		coverDir:        coverCacheDir(st),
 		needRankHint:    needRankHint,
+		streaming:       streaming,
 		imgProto:        detectImageProtocol(),
-		imgCellBound:    isCellBoundImages(),
 	}
+	app.refreshInputTheme()
+	return app
+}
+
+// refreshInputTheme 把当前主题配色同步到搜索输入框。
+func (a *App) refreshInputTheme() {
+	text := lipgloss.NewStyle().Foreground(colorText)
+	placeholder := lipgloss.NewStyle().Foreground(colorFaint)
+	prompt := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	a.search.input.SetStyles(textinput.Styles{
+		Focused: textinput.StyleState{
+			Text:        text,
+			Placeholder: placeholder,
+			Suggestion:  placeholder,
+			Prompt:      prompt,
+		},
+		Blurred: textinput.StyleState{
+			Text:        text,
+			Placeholder: placeholder,
+			Suggestion:  placeholder,
+			Prompt:      prompt,
+		},
+		Cursor: textinput.CursorStyle{
+			Color: colorAccent2,
+			Shape: tea.CursorBlock,
+			Blink: true,
+		},
+	})
 }
 
 // Init 载入本地数据并启动定时刷新。
@@ -191,11 +224,15 @@ func (a *App) Init() tea.Cmd {
 	}
 	return tea.Batch(
 		textinput.Blink,
+		tea.RequestBackgroundColor,
 		tickCmd(),
 		a.ensureTabLoaded(),
 		a.loadFavoritesCmd(),
 		a.loadLibraryCmd(kindHistory),
 		a.loadLibraryCmd(kindFavorites),
+		a.loadSearchHistoryCmd(),
+		a.loadSearchHotWordsCmd(),
+		a.loadSettingsStatsCmd(),
 	)
 }
 
@@ -214,13 +251,23 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
-		// 尺寸变化会触发清屏，已放置的图形会被清掉，需要下一帧重新发送。
-		a.resetArtPlacement()
-		a.search.input.Width = clampInt(msg.Width-28, 20, 64)
+
+		a.search.input.SetWidth(clampInt(msg.Width-28, 20, 64))
 		// 尺寸变化后旧画面的行会错位，不清屏会留下上一帧的残留。
 		return a, tea.ClearScreen
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		applyTheme(msg.IsDark())
+		a.refreshInputTheme()
+		return a, nil
+	case tea.KeyPressMsg:
 		return a.handleKey(msg)
+	case tea.PasteMsg:
+		if a.tab == TabSearch && a.search.focus {
+			var cmd tea.Cmd
+			a.search.input, cmd = a.search.input.Update(msg)
+			return a, cmd
+		}
+		return a, nil
 	case tea.MouseMsg:
 		return a.handleMouse(msg)
 	case tickMsg:
@@ -229,6 +276,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.onLyrics(msg)
 	case searchDoneMsg:
 		return a.onSearchDone(msg)
+	case searchHistoryMsg:
+		return a.onSearchHistory(msg)
+	case hotWordsMsg:
+		return a.onHotWords(msg)
 	case rankListsMsg:
 		return a.onRankLists(msg)
 	case rankSongsMsg:
@@ -265,6 +316,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.setNotice(msg.text)
 		}
 		return a, nil
+	case settingsStatsMsg:
+		a.cacheStats = msg.audio
+		a.coverStats = msg.covers
+		return a, nil
+	case coverCacheClearedMsg:
+		a.resetCoverCache()
+		a.setNotice("已清空封面缓存")
+		return a, a.loadSettingsStatsCmd()
 	}
 
 	if a.search.focus {
@@ -285,8 +344,10 @@ func (a *App) handleTick() (tea.Model, tea.Cmd) {
 	// 当前播放歌曲变化（含自动换源）时拉取封面，侧边栏「正在播放」缩略图才能显示真实封面。
 	// 另外补拉屏幕上缺图的封面（滚动出来的歌单卡片、被淘汰或上次下载失败的封面）。
 	coverCmd := tea.Batch(a.syncPlayingCover(st), a.ensureVisibleCoversCmd())
-	// 预取队列里的下一首进播放器的环形缓存，自动切歌时不用再等解析与下载。
-	a.prefetchNext(st)
+	// 缓存优先模式下预取队列里的下一首；流式播放时把带宽留给当前歌曲。
+	if !a.streaming {
+		a.prefetchNext(st)
+	}
 	// 播放页/详情页开着时提高帧率，粒子才顺得起来；其余页面保持 250ms。
 	next := func() tea.Cmd {
 		d := 250 * time.Millisecond
@@ -386,7 +447,7 @@ func (a *App) isWheelRepeatThrottled(key string) bool {
 	return false
 }
 
-func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key != "esc" {
 		// 连续两次 esc 才确认退出，按其它键会重置。
@@ -396,7 +457,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return a, tea.Quit
 	}
-	if a.isListRepeatDropped(key) {
+	if a.tab != TabSettings && a.isListRepeatDropped(key) {
 		return a, nil
 	}
 	if a.picker.open {
@@ -422,6 +483,11 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 	}
+	if a.tab == TabSettings {
+		if handled, cmd := a.handleSettingsKey(key); handled {
+			return a, cmd
+		}
+	}
 	if a.tab == TabSearch && a.search.focus {
 		return a.handleSearchInput(key, msg)
 	}
@@ -437,9 +503,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		return a, tea.Quit
 	case "ctrl+l":
-		// 画面被外部输出弄脏时清屏重绘；清屏会擦掉已放置的封面，需要重新发送。
+		// 画面被外部输出弄脏时清屏重绘；封面由 Bubble Tea v2 按 View.Images 自动补画。
 		a.setNotice("已重绘界面")
-		a.resetArtPlacement()
 		return a, tea.ClearScreen
 	case "?":
 		a.showHelp = true
@@ -462,13 +527,14 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		cmd := a.switchTab(TabSearch)
 		a.search.focus = true
+		a.search.suggestBrowsing = false
 		a.escAt = time.Time{}
 		return a, tea.Batch(cmd, a.search.input.Focus())
 	case "tab":
 		return a, a.switchTab(Tab((int(a.tab) + 1) % len(tabTitles)))
 	case "shift+tab":
 		return a, a.switchTab(Tab((int(a.tab) + len(tabTitles) - 1) % len(tabTitles)))
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		return a, a.switchTab(Tab(int(key[0] - '1')))
 	case "j", "down":
 		return a, a.moveCursor(1)
@@ -510,6 +576,10 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.clearCmd()
 	case "r":
 		return a, a.reloadCmd()
+	case "C":
+		if a.tab == TabSettings {
+			return a, a.clearCoverCacheCmd()
+		}
 	case "s":
 		a.openSourcePicker()
 	case "left":
@@ -572,7 +642,7 @@ func (a *App) handleNavFocusKey(key string) (bool, tea.Cmd) {
 	case "right", "enter", "esc":
 		a.navFocus = false
 		return true, nil
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		return true, a.switchTab(Tab(int(key[0] - '1')))
 	}
 	return false, nil
@@ -585,25 +655,49 @@ func (a *App) navStep(dir int) tea.Cmd {
 	return a.switchTab(Tab((int(a.tab) + dir + n) % n))
 }
 
-func (a *App) handleSearchInput(key string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleSearchInput(key string, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "esc":
 		a.search.focus = false
+		a.search.suggestBrowsing = false
 		a.search.input.Blur()
 		a.escAt = time.Time{}
 		a.setNotice("已退出输入 · / 重新输入 · j/k 选歌 · esc 再按一次回退")
 		return a, nil
 	case "enter":
+		// 输入框为空且建议列表可见时，回车直接搜索当前高亮的建议词。
+		if strings.TrimSpace(a.search.input.Value()) == "" {
+			if item, ok := a.selectedSuggestion(); ok {
+				return a, a.runSuggestionSearch(item.keyword)
+			}
+		}
 		a.search.focus = false
+		a.search.suggestBrowsing = false
 		a.search.input.Blur()
 		return a, a.runSearchCmd()
+	case "up", "down":
+		dir := 1
+		if key == "up" {
+			dir = -1
+		}
+		if a.suggestionStep(dir) {
+			return a, nil
+		}
 	case "tab":
 		a.search.focus = false
+		a.search.suggestBrowsing = false
 		a.search.input.Blur()
 		return a, a.switchTab(TabRank)
 	}
+	old := a.search.input.Value()
 	var cmd tea.Cmd
 	a.search.input, cmd = a.search.input.Update(msg)
+	if a.search.input.Value() != old {
+		a.search.suggestBrowsing = false
+		a.search.suggestSel = 0
+		a.search.suggestOff = 0
+		a.clampSuggestion()
+	}
 	return a, cmd
 }
 
@@ -656,6 +750,9 @@ func (a *App) handleEscape() tea.Cmd {
 // ---- 光标与选择 ----
 
 func (a *App) activeList() *songList {
+	if a.searchShowingSuggestions() {
+		return nil
+	}
 	switch a.tab {
 	case TabDiscover:
 		if a.discover.focus == 2 {
@@ -678,6 +775,14 @@ func (a *App) activeList() *songList {
 }
 
 func (a *App) moveCursor(delta int) tea.Cmd {
+	if a.tab == TabSettings {
+		a.moveSettingsCursor(delta)
+		return nil
+	}
+	if a.searchShowingSuggestions() {
+		a.moveSuggestion(delta)
+		return nil
+	}
 	if a.tab == TabDiscover {
 		return a.discoverMove(delta)
 	}
@@ -696,6 +801,11 @@ func (a *App) moveCursor(delta int) tea.Cmd {
 }
 
 func (a *App) jumpTop() tea.Cmd {
+	if a.searchShowingSuggestions() {
+		a.search.suggestSel = 0
+		a.ensureSuggestionVisible()
+		return nil
+	}
 	if a.tab == TabDiscover {
 		a.discoverJump(-1 << 20)
 		return nil
@@ -715,6 +825,11 @@ func (a *App) jumpTop() tea.Cmd {
 }
 
 func (a *App) jumpBottom() tea.Cmd {
+	if a.searchShowingSuggestions() {
+		a.search.suggestSel = maxInt(len(a.suggestions())-1, 0)
+		a.ensureSuggestionVisible()
+		return nil
+	}
 	if a.tab == TabDiscover {
 		a.discoverJump(1 << 20)
 		return nil
@@ -765,6 +880,15 @@ func (a *App) discoverJump(delta int) {
 }
 
 func (a *App) enterPressed() tea.Cmd {
+	if a.tab == TabSettings {
+		return a.activateSettingsItem()
+	}
+	if a.searchShowingSuggestions() {
+		if item, ok := a.selectedSuggestion(); ok {
+			return a.runSuggestionSearch(item.keyword)
+		}
+		return nil
+	}
 	if a.tab == TabDiscover {
 		return a.discoverEnter()
 	}
@@ -1009,15 +1133,21 @@ func (a *App) runSearchCmd() tea.Cmd {
 	a.search.keyword = keyword
 	a.search.loading = true
 	a.search.errs = nil
+	a.rememberSearchHistory(keyword)
+	historyCmd := a.saveSearchHistoryCmd(keyword)
 
 	sourceID := ""
 	if a.search.sourceIdx >= 0 && a.search.sourceIdx < len(a.sources) {
 		sourceID = a.sources[a.search.sourceIdx].ID
 	}
-	return func() tea.Msg {
+	searchCmd := func() tea.Msg {
 		songs, errs, err := a.cat.Search(context.Background(), sourceID, keyword, 20)
 		return searchDoneMsg{keyword: keyword, songs: songs, errs: errs, err: err}
 	}
+	if historyCmd == nil {
+		return searchCmd
+	}
+	return tea.Batch(historyCmd, searchCmd)
 }
 
 func (a *App) loadRankCmd() tea.Cmd {
@@ -1095,6 +1225,10 @@ func (a *App) ensureTabLoaded() tea.Cmd {
 		if !a.discover.catsLoaded && !a.discover.catsLoading {
 			return a.loadDiscoverCatsCmd()
 		}
+	case TabSearch:
+		if !a.search.hotTried {
+			return a.loadSearchHotWordsCmd()
+		}
 	case TabRank:
 		if a.needRankHint {
 			a.needRankHint = false
@@ -1116,6 +1250,8 @@ func (a *App) ensureTabLoaded() tea.Cmd {
 			kind = kindFavorites
 		}
 		return a.loadLibraryCmd(kind)
+	case TabSettings:
+		return a.loadSettingsStatsCmd()
 	}
 	return nil
 }
@@ -1131,6 +1267,8 @@ func (a *App) reloadCmd() tea.Cmd {
 		return a.loadRankCmd()
 	case TabHistory:
 		return a.loadLibraryCmd(kindHistory)
+	case TabSettings:
+		return a.loadSettingsStatsCmd()
 	default:
 		return a.loadLibraryCmd(kindFavorites)
 	}
@@ -1280,13 +1418,32 @@ func (a *App) applySourcePick(i int) tea.Cmd {
 		label = item.name
 	}
 	a.setNotice("搜索来源: " + label)
+	// 换源后重新拉取该平台的热门推荐词。
+	a.search.hotTried = false
+	a.search.hotWords = nil
+	a.search.hotLabel = ""
+	hotCmd := a.loadSearchHotWordsCmd()
 	if a.search.keyword != "" {
-		return a.runSearchCmd()
+		return tea.Batch(a.runSearchCmd(), hotCmd)
 	}
-	return nil
+	return hotCmd
 }
 
 func (a *App) deleteCmd() tea.Cmd {
+	if a.searchShowingSuggestions() {
+		item, ok := a.selectedSuggestion()
+		if !ok {
+			return nil
+		}
+		if item.hot {
+			a.setNotice("热门推荐词不能删除，d 只删除搜索历史")
+			return nil
+		}
+		a.search.removeHistoryItem(item.keyword)
+		a.clampSuggestion()
+		a.setNotice("已删除搜索历史: " + item.keyword)
+		return a.deleteSearchHistoryCmd(item.keyword)
+	}
 	list := a.activeList()
 	if list == nil {
 		return nil
@@ -1325,6 +1482,15 @@ func (a *App) deleteCmd() tea.Cmd {
 }
 
 func (a *App) clearCmd() tea.Cmd {
+	if a.tab == TabSettings {
+		return tea.Sequence(a.clearAudioCacheCmd(), a.loadSettingsStatsCmd())
+	}
+	if a.searchShowingSuggestions() {
+		a.search.clearHistory()
+		a.clampSuggestion()
+		a.setNotice("已清空搜索历史")
+		return a.clearSearchHistoryCmd()
+	}
 	if a.tab != TabHistory {
 		a.setNotice("只有历史列表支持清空（c）")
 		return nil
@@ -1533,6 +1699,9 @@ func (a *App) playingKey() string {
 }
 
 func (a *App) selectedSong() (catalog.Song, bool) {
+	if a.searchShowingSuggestions() {
+		return catalog.Song{}, false
+	}
 	if a.tab == TabRank && a.rank.focus == 0 {
 		return catalog.Song{}, false
 	}

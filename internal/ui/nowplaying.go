@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/media"
@@ -213,9 +213,9 @@ func (a *App) viewNowPlaying(w, h int) string {
 		a.nowBar = barHit{row: oy + len(lines) - 1, x0: ox + (w-barW)/2, x1: ox + (w+barW)/2}
 		lines = append(lines, nowCentered(a.nowClockLine(barW, st), w))
 		lines = append(lines,
-			padStyled(a.nowStateLine(w, st), w),
+			nowCentered(a.nowStateLine(barW, st), w),
 			nowCentered(renderSpectrumBar(st.Spectrum, barW, playing), w),
-			padStyled(a.nowMetaLine(song, st, w), w),
+			nowCentered(a.nowMetaLine(song, st, barW), w),
 		)
 	}
 

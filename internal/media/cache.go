@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,7 +17,31 @@ import (
 
 const audioUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
+// bilibili 的音频 CDN 会校验 Referer，不带就会被 403。
+var audioReferers = map[string]string{
+	"bilivideo.com": "https://www.bilibili.com/",
+	"bilivideo.cn":  "https://www.bilibili.com/",
+	"bilibili.com":  "https://www.bilibili.com/",
+}
+
 var audioClient = &http.Client{Timeout: 3 * time.Minute}
+
+// audioHeaders 返回下载音频时需要附带的请求头。
+func audioHeaders(rawURL string) map[string]string {
+	headers := map[string]string{"User-Agent": audioUserAgent}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return headers
+	}
+	host := strings.ToLower(u.Hostname())
+	for suffix, referer := range audioReferers {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			headers["Referer"] = referer
+			break
+		}
+	}
+	return headers
+}
 
 // Cache 把在线音频落盘到缓存目录，本地播放才有精确时长与 seek。
 type Cache struct {
@@ -58,11 +83,7 @@ func (c *Cache) FetchKeyed(ctx context.Context, key, url, ext string, onProgress
 		return "", fmt.Errorf("播放地址为空")
 	}
 	ext = normalizeExt(ext, url)
-	name := cacheKey(url)
-	if key = strings.TrimSpace(key); key != "" {
-		name = cacheKey("song:" + key)
-	}
-	path := filepath.Join(c.dir, name+"."+ext)
+	path := c.pathFor(key, url, ext)
 
 	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		// 刷新修改时间，让最近播放过的文件不被优先清理。
@@ -79,12 +100,104 @@ func (c *Cache) FetchKeyed(ctx context.Context, key, url, ext string, onProgress
 	return path, nil
 }
 
+// pathFor 按歌曲键（优先）或地址生成缓存文件路径。
+func (c *Cache) pathFor(key, url, ext string) string {
+	name := cacheKey(url)
+	if key = strings.TrimSpace(key); key != "" {
+		name = cacheKey("song:" + key)
+	}
+	return filepath.Join(c.dir, name+"."+normalizeExt(ext, url))
+}
+
+// Lookup 查找歌曲是否已有完整缓存；命中时刷新访问时间并返回路径。
+func (c *Cache) Lookup(key, ext string) (string, bool) {
+	if c == nil || strings.TrimSpace(key) == "" {
+		return "", false
+	}
+	path := c.pathFor(key, "", ext)
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= 0 {
+		return "", false
+	}
+	_ = os.Chtimes(path, time.Now(), time.Now())
+	return path, true
+}
+
+// PathForKey 返回歌曲缓存最终文件路径（不检查文件是否存在）。
+func (c *Cache) PathForKey(key, ext string) string {
+	if c == nil || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	return c.pathFor(key, "", ext)
+}
+
+// CacheStats 是音频缓存的统计信息，供设置页展示。
+type CacheStats struct {
+	Dir     string
+	Files   int
+	Bytes   int64
+	MaxKeep int
+}
+
+// Stats 统计缓存目录里的文件数与总大小。
+func (c *Cache) Stats() (CacheStats, error) {
+	if c == nil {
+		return CacheStats{}, nil
+	}
+	stats := CacheStats{Dir: c.dir, MaxKeep: c.maxKeep}
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return stats, nil
+		}
+		return stats, fmt.Errorf("读取音频缓存目录失败: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		stats.Files++
+		stats.Bytes += info.Size()
+	}
+	return stats, nil
+}
+
+// Clear 清空缓存目录里的音频文件。
+func (c *Cache) Clear() error {
+	if c == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("读取音频缓存目录失败: %w", err)
+	}
+	var firstErr error
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(c.dir, entry.Name())); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("删除缓存文件 %s 失败: %w", entry.Name(), err)
+		}
+	}
+	return firstErr
+}
+
 func (c *Cache) download(ctx context.Context, url, path string, onProgress func(done, total int64)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("构建下载请求失败: %w", err)
 	}
-	req.Header.Set("User-Agent", audioUserAgent)
+	for key, value := range audioHeaders(url) {
+		req.Header.Set(key, value)
+	}
 
 	resp, err := audioClient.Do(req)
 	if err != nil {

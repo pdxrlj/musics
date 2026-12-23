@@ -18,6 +18,20 @@ type searchDoneMsg struct {
 	err     error
 }
 
+// searchHistoryMsg 搜索历史加载或更新完成。
+type searchHistoryMsg struct {
+	items []string
+	err   error
+}
+
+// hotWordsMsg 搜索页热门推荐词加载完成。
+type hotWordsMsg struct {
+	source string
+	label  string
+	words  []string
+	err    error
+}
+
 // rankListsMsg 榜单目录加载完成。
 type rankListsMsg struct {
 	sourceID string

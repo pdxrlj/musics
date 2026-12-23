@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/guohuiyuan/music-lib/model"
 
@@ -17,12 +17,12 @@ import (
 	"music_demo/internal/media"
 )
 
-func runeKey(r rune) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+func runeKey(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: r, Text: string(r)}
 }
 
-func clickAt(x, y int) tea.MouseMsg {
-	return tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: x, Y: y}
+func clickAt(x, y int) tea.MouseClickMsg {
+	return tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y}
 }
 
 // loadSample 让四个页面都持有同一批测试歌曲。
@@ -49,11 +49,22 @@ func TestViewFitsTerminalAllPages(t *testing.T) {
 	for _, size := range sizes {
 		app := newTestApp(t)
 		app.width, app.height = size[0], size[1]
-		app.search.input.Width = clampInt(size[0]-28, 20, 64)
+		app.search.input.SetWidth(clampInt(size[0]-28, 20, 64))
 		songs := loadSample(app)
 
 		scenarios := map[string]func(){
-			"搜索": func() { app.tab = TabSearch },
+			"搜索": func() {
+				app.tab = TabSearch
+				app.search.history = []string{"周杰伦", "晴天"}
+				app.search.hotWords = []string{"稻香"}
+			},
+			"搜索建议-输入中": func() {
+				app.tab = TabSearch
+				app.search.history = []string{"周杰伦", "晴天"}
+				app.search.hotWords = []string{"稻香"}
+				app.search.focus = true
+				app.search.input.SetValue("周")
+			},
 			"排行目录": func() {
 				app.tab = TabRank
 				app.rank.focus = 0
@@ -64,6 +75,7 @@ func TestViewFitsTerminalAllPages(t *testing.T) {
 			},
 			"历史": func() { app.tab = TabHistory },
 			"收藏": func() { app.tab = TabFavorites },
+			"设置": func() { app.tab = TabSettings },
 			"帮助": func() {
 				app.tab = TabSearch
 				app.showHelp = true
@@ -89,9 +101,13 @@ func TestViewFitsTerminalAllPages(t *testing.T) {
 
 		for name, setup := range scenarios {
 			app.showHelp, app.showError, app.detail.open = false, false, false
+			app.search.history, app.search.hotWords = nil, nil
+			app.search.focus, app.search.keyword, app.search.suggestBrowsing = false, "", false
+			app.search.input.SetValue("")
+			app.search.input.Blur()
 			setup()
 
-			lines := strings.Split(app.View(), "\n")
+			lines := strings.Split(app.viewContent(), "\n")
 			if len(lines) != app.height {
 				t.Fatalf("%dx%d %s 页行数应为 %d，实际 %d", size[0], size[1], name, app.height, len(lines))
 			}
@@ -250,12 +266,12 @@ func TestSortChipVisible(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	if out := app.View(); !strings.Contains(out, "排序 聚合↑") {
+	if out := app.viewContent(); !strings.Contains(out, "排序 聚合↑") {
 		t.Fatal("搜索页应展示当前排序状态")
 	}
 	app.cycleSortCmd(false)
 	app.cycleSortCmd(true)
-	if out := app.View(); !strings.Contains(out, "排序 来源↓") {
+	if out := app.viewContent(); !strings.Contains(out, "排序 来源↓") {
 		t.Fatal("切换后应展示新的排序状态")
 	}
 }
@@ -318,11 +334,11 @@ func TestMouseWheelScrollsList(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	app.handleMouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+	app.handleMouse(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	if app.search.list.cursor != 2 {
 		t.Fatalf("滚轮向下后光标应为 2，实际 %d", app.search.list.cursor)
 	}
-	app.handleMouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
+	app.handleMouse(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if app.search.list.cursor != 0 {
 		t.Fatalf("滚轮向上后光标应回到 0，实际 %d", app.search.list.cursor)
 	}
@@ -388,14 +404,14 @@ func TestDetailPageShowsSongInfo(t *testing.T) {
 	app.detail.lyrics = "[00:01.00]第一行歌词"
 	app.detail.loading = false
 
-	out := app.View()
+	out := app.viewContent()
 	for _, want := range []string{"歌曲详情", song.Title(), song.Singer(), "来源", "酷狗", "04:29", "320k", "MP3", "歌词", "第一行歌词", "enter 播放", "f 收藏", "a 加队列"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("详情页缺少 %q", want)
 		}
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.detail.open {
 		t.Fatal("esc 应返回列表")
 	}
@@ -430,7 +446,7 @@ func TestSpaceTogglesPlaybackOnAllPages(t *testing.T) {
 	fake := &fakePlayer{}
 	app.player = fake
 	songs := loadSample(app)
-	space := tea.KeyMsg{Type: tea.KeySpace}
+	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 
 	// 列表页。
 	app.Update(space)
@@ -485,7 +501,7 @@ func TestDetailFavoriteToggle(t *testing.T) {
 	if !app.favorites[songs[1].Key()] {
 		t.Fatal("收藏后内存状态应更新")
 	}
-	if out := app.View(); !strings.Contains(out, "已收藏") {
+	if out := app.viewContent(); !strings.Contains(out, "已收藏") {
 		t.Fatal("详情页应展示已收藏状态")
 	}
 }
@@ -498,13 +514,13 @@ func TestErrorOverlayShowsReason(t *testing.T) {
 	if !app.showError {
 		t.Fatal("有错误记录时按 e 应打开错误说明")
 	}
-	out := app.View()
+	out := app.viewContent()
 	for _, want := range []string{"播放失败", "原因", "下载音频失败", "排查"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("错误页缺少 %q", want)
 		}
 	}
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.showError {
 		t.Fatal("esc 应关闭错误页")
 	}
@@ -517,13 +533,13 @@ func TestSearchSourceCardShowsArt(t *testing.T) {
 	app.tab = TabSearch
 	app.search.list.Clear() // 预览条此时展示当前搜索来源
 
-	out := app.View()
+	out := app.viewContent()
 	if !strings.Contains(out, "全部来源") || !strings.Contains(out, "ALL") || !strings.Contains(out, "╭") {
 		t.Fatalf("搜索页应展示全部来源的 ASCII 封面")
 	}
 
 	app.search.sourceIdx = 0 // 第一个来源
-	out = app.View()
+	out = app.viewContent()
 	src := app.sources[0]
 	if !strings.Contains(out, src.Name) {
 		t.Fatalf("切换来源后应展示来源名 %q", src.Name)
@@ -546,7 +562,7 @@ func TestEscapeGoesBackStepByStep(t *testing.T) {
 	}
 
 	// 第一次 esc：回到上一个标签页。
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.tab != TabSearch {
 		t.Fatalf("esc 应回到搜索页，实际 %v", app.tab)
 	}
@@ -555,7 +571,7 @@ func TestEscapeGoesBackStepByStep(t *testing.T) {
 	}
 
 	// 第二次 esc：进入二次确认，不应直接退出。
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd != nil {
 		if _, quit := cmd().(tea.QuitMsg); quit {
 			t.Fatal("根层第一次 esc 不应退出程序")
@@ -566,7 +582,7 @@ func TestEscapeGoesBackStepByStep(t *testing.T) {
 	}
 
 	// 第三次 esc：退出。
-	_, cmd = app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd = app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd == nil {
 		t.Fatal("连按两次 esc 应返回退出命令")
 	}
@@ -582,7 +598,7 @@ func TestEscapeBlursSearchInput(t *testing.T) {
 	app.search.focus = true
 	app.search.input.Focus()
 
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.search.focus {
 		t.Fatal("esc 应退出输入模式")
 	}
@@ -609,7 +625,7 @@ func TestEscapeAfterMouseTabSwitch(t *testing.T) {
 		t.Fatalf("点击导航项应切到排行页，实际 %v", app.tab)
 	}
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.tab != TabSearch {
 		t.Fatalf("esc 应回到搜索页，实际 %v", app.tab)
 	}
@@ -621,15 +637,15 @@ func TestStatusBarAlwaysShowsQuitHint(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	if out := app.View(); !strings.Contains(out, "q 退出") {
+	if out := app.viewContent(); !strings.Contains(out, "q 退出") {
 		t.Fatal("默认状态应显示 q 退出")
 	}
 	app.setNotice("「周杰伦」找到 3 首")
-	if out := app.View(); !strings.Contains(out, "q 退出") {
+	if out := app.viewContent(); !strings.Contains(out, "q 退出") {
 		t.Fatal("有临时提示时仍应显示 q 退出")
 	}
 	app.search.focus = true
-	if out := app.View(); !strings.Contains(out, "q 退出") {
+	if out := app.viewContent(); !strings.Contains(out, "q 退出") {
 		t.Fatal("输入模式下仍应显示 q 退出")
 	}
 }
@@ -640,10 +656,10 @@ func TestEscapeConfirmCancelledByOtherKey(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEsc}) // 进入确认态
-	app.handleKey(runeKey('j'))                 // 中途按别的键
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc}) // 进入确认态
+	app.handleKey(runeKey('j'))                      // 中途按别的键
 
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd != nil {
 		if _, quit := cmd().(tea.QuitMsg); quit {
 			t.Fatal("中途按过其他键后，单次 esc 不应退出")
@@ -674,7 +690,7 @@ func TestSourcePickerSwitchesRankSource(t *testing.T) {
 	}
 
 	app.handleKey(runeKey('j'))
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.picker.open {
 		t.Fatal("enter 确认后应关闭浮层")
 	}
@@ -703,7 +719,7 @@ func TestSourcePickerCancelWithEsc(t *testing.T) {
 	if !app.picker.open {
 		t.Fatal("按 s 应打开浮层")
 	}
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.picker.open {
 		t.Fatal("esc 应关闭浮层")
 	}
@@ -732,7 +748,7 @@ func TestSourcePickerSearchSelectsSource(t *testing.T) {
 		t.Fatal("搜索页第一项应是「全部来源」")
 	}
 	app.handleKey(runeKey('j'))
-	app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app.search.sourceIdx != 0 {
 		t.Fatalf("应选中第一个音乐源，实际 %d", app.search.sourceIdx)
 	}
@@ -745,7 +761,7 @@ func TestRankPaneShowsSourceSwitcher(t *testing.T) {
 	app.tab = TabRank
 	app.rank.srcIdx = 0
 
-	out := app.View()
+	out := app.viewContent()
 	if !strings.Contains(out, "s 换源") {
 		t.Fatal("排行页左栏应提示 s 换源")
 	}
@@ -765,7 +781,7 @@ func TestClickRankSourceCardOpensPicker(t *testing.T) {
 		t.Skip("需要至少两个支持榜单的音乐源")
 	}
 
-	_ = app.View() // 渲染一次，登记页头来源胶囊的命中区
+	_ = app.viewContent() // 渲染一次，登记页头来源胶囊的命中区
 	if len(app.rankGeom.chips) < 2 {
 		t.Fatalf("页头应登记至少 2 个来源胶囊，实际 %d", len(app.rankGeom.chips))
 	}
@@ -785,7 +801,7 @@ func TestClickSearchSourceCardOpensPicker(t *testing.T) {
 	loadSample(app)
 	app.tab = TabSearch
 
-	_ = app.View() // 渲染一次，登记导航与主内容区几何
+	_ = app.viewContent() // 渲染一次，登记导航与主内容区几何
 	x0, x1, y0, y1, ok := app.searchHeroRect()
 	if !ok {
 		t.Fatal("当前尺寸下搜索页应显示预览条")
@@ -807,7 +823,7 @@ func TestClickPickerRowSelectsSource(t *testing.T) {
 	}
 
 	app.openSourcePicker()
-	_ = app.View() // 先渲染一次，浮层才有鼠标命中坐标
+	_ = app.viewContent() // 先渲染一次，浮层才有鼠标命中坐标
 	if app.picker.geom.count != len(app.rankSources) {
 		t.Fatalf("浮层应记录 %d 个选项，实际 %d", len(app.rankSources), app.picker.geom.count)
 	}
@@ -831,7 +847,7 @@ func TestSourcePickerFitsTerminal(t *testing.T) {
 		app.picker.open = true
 		app.picker.cursor = 0
 
-		lines := strings.Split(app.View(), "\n")
+		lines := strings.Split(app.viewContent(), "\n")
 		if len(lines) != size[1] {
 			t.Fatalf("%dx%d 浮层行数 %d", size[0], size[1], len(lines))
 		}
@@ -853,7 +869,7 @@ func TestNowPlayingPageShowsSong(t *testing.T) {
 	raw := "[00:00.00]第一句歌词\n[00:05.00]第二句歌词"
 	app.now = nowPane{open: true, song: songs[0], raw: raw, timeline: lyricTimeline(raw)}
 
-	out := app.View()
+	out := app.viewContent()
 	for _, want := range []string{"正在播放", songs[0].Title(), "歌词", "第一句歌词"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("播放页应包含 %q", want)
@@ -935,7 +951,7 @@ func TestNowPlayingKeys(t *testing.T) {
 	if !app.now.open {
 		t.Fatal("v 应打开播放页")
 	}
-	_, cmd := app.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.now.open {
 		t.Fatal("esc 应关闭播放页")
 	}
@@ -956,7 +972,7 @@ func TestNowPlayingFitsTerminal(t *testing.T) {
 		raw := strings.Repeat("[00:01.00]测试歌词内容稍微长一点用于验证窗口裁剪\n", 40)
 		app.now = nowPane{open: true, song: songs[0], raw: raw, timeline: lyricTimeline(raw)}
 
-		lines := strings.Split(app.View(), "\n")
+		lines := strings.Split(app.viewContent(), "\n")
 		if len(lines) != size[1] {
 			t.Fatalf("%dx%d 播放页行数 %d", size[0], size[1], len(lines))
 		}
@@ -974,7 +990,7 @@ func TestPlaybackErrorKeepsStatusBarHint(t *testing.T) {
 	loadSample(app)
 	app.setNotice("播放失败: 解析播放地址失败")
 
-	lines := strings.Split(app.View(), "\n")
+	lines := strings.Split(app.viewContent(), "\n")
 	last := lines[len(lines)-1]
 	if strings.Contains(last, "播放失败") {
 		t.Fatalf("状态栏不应重复播放失败原因: %q", last)
@@ -1087,7 +1103,7 @@ func TestNowPlayingCompactDropsCover(t *testing.T) {
 	raw := strings.Repeat("[00:05.00]测试歌词\n", 8)
 	app.now = nowPane{open: true, song: songs[0], raw: raw, timeline: lyricTimeline(raw)}
 
-	out := app.View()
+	out := app.viewContent()
 	if strings.Contains(out, "KUGOU") {
 		t.Fatal("窄屏下不应再放封面")
 	}
@@ -1232,6 +1248,7 @@ func TestFramesMatchTerminalHeight(t *testing.T) {
 		"排行":   func() { app.tab = TabRank; app.rank.focus = 1 },
 		"历史":   func() { app.tab = TabHistory },
 		"收藏":   func() { app.tab = TabFavorites },
+		"设置":   func() { app.tab = TabSettings },
 		"详情":   func() { app.tab = TabSearch; app.detail.open = true },
 		"播放页":  func() { app.detail.open = false; app.now.open = true },
 		"帮助":   func() { app.now.open = false; app.showHelp = true },
@@ -1246,7 +1263,7 @@ func TestFramesMatchTerminalHeight(t *testing.T) {
 			app.detail.open, app.now.open = false, false
 			setup()
 
-			lines := strings.Split(app.View(), "\n")
+			lines := strings.Split(app.viewContent(), "\n")
 			if len(lines) != app.height {
 				t.Fatalf("%s @%dx%d 行数 %d，期望 %d", name, size[0], size[1], len(lines), app.height)
 			}
@@ -1288,7 +1305,7 @@ func TestFavoriteShowsUpInFavoritesTab(t *testing.T) {
 	if !ok || got.Key() != song.Key() {
 		t.Fatalf("收藏页首条应为刚收藏的歌，实际 %#v", got)
 	}
-	if out := app.View(); !strings.Contains(out, song.Title()) {
+	if out := app.viewContent(); !strings.Contains(out, song.Title()) {
 		t.Fatalf("收藏页应渲染出刚收藏的歌：%q", out)
 	}
 }
@@ -1362,15 +1379,15 @@ func TestSidebarKeyboardFocus(t *testing.T) {
 	app.tab = TabDiscover
 	app.discover.focus = 0
 
-	if !strings.Contains(app.View(), "1-5 / tab 切页") {
-		t.Fatal("侧栏应提示可用 1-5 / tab 切换页面")
+	if !strings.Contains(app.viewContent(), "1-6 / tab 切页") {
+		t.Fatal("侧栏应提示可用 1-6 / tab 切换页面")
 	}
 
-	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if !app.navFocus {
 		t.Fatal("推荐页左栏按左方向键应把焦点移入侧栏")
 	}
-	if !strings.Contains(app.View(), "j/k 切页") {
+	if !strings.Contains(app.viewContent(), "j/k 切页") {
 		t.Fatal("侧栏获得焦点后应显示切换提示")
 	}
 
@@ -1383,25 +1400,25 @@ func TestSidebarKeyboardFocus(t *testing.T) {
 		t.Fatalf("侧栏焦点下按 k 应切回推荐页并保持焦点，实际 tab=%v focus=%v", app.tab, app.navFocus)
 	}
 
-	app.Update(tea.KeyMsg{Type: tea.KeyRight})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	if app.navFocus {
 		t.Fatal("按右方向键应退出侧栏焦点")
 	}
 
 	// 推荐页在歌单栏按左方向键只左移一栏，不应抢焦点。
 	app.discover.focus = 1
-	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if app.navFocus || app.discover.focus != 0 {
 		t.Fatalf("歌单栏按左应回到分类栏，实际 focus=%d navFocus=%v", app.discover.focus, app.navFocus)
 	}
 
 	// 历史页左方向键进入侧栏，esc 退出焦点而不退出程序。
 	app.tab = TabHistory
-	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	if !app.navFocus {
 		t.Fatal("历史页按左方向键应聚焦侧栏")
 	}
-	app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if app.navFocus {
 		t.Fatal("侧栏焦点下按 esc 应退出焦点")
 	}
@@ -1409,7 +1426,7 @@ func TestSidebarKeyboardFocus(t *testing.T) {
 	// 数字键直接跳页，并保持侧栏焦点。
 	app.tab = TabDiscover
 	app.discover.focus = 0
-	app.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	app.Update(runeKey('3'))
 	if app.tab != TabRank || !app.navFocus {
 		t.Fatalf("侧栏焦点下按 3 应跳到排行页并保持焦点，实际 tab=%v focus=%v", app.tab, app.navFocus)
@@ -1494,7 +1511,7 @@ func TestThaiCombiningMarksFitWidth(t *testing.T) {
 	})
 	for _, w := range []int{110, 96, 84} {
 		app.width = w
-		out := app.View()
+		out := app.viewContent()
 		for i, line := range strings.Split(out, "\n") {
 			if got := styledWidth(line); got > w {
 				t.Fatalf("宽 %d 第 %d 行宽度 %d 超出终端: %q", w, i, got, ansi.Strip(line))
@@ -1547,7 +1564,7 @@ func TestListKeyRepeatDropped(t *testing.T) {
 	now := time.Unix(1000, 0)
 	app.timeNow = func() time.Time { return now }
 
-	down := tea.KeyMsg{Type: tea.KeyDown}
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	// 第一次按下：立即下移一行。
 	app.Update(down)
 	if got := app.history.list.cursor; got != 1 {
@@ -1577,7 +1594,7 @@ func TestListKeyRepeatDropped(t *testing.T) {
 	}
 	// 切换方向键不是同键连发，应立即生效。
 	now = now.Add(20 * time.Millisecond)
-	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	if got := app.history.list.cursor; got != 4 {
 		t.Fatalf("切换方向键应生效，期望第 4 行，实际 %d", got)
 	}
@@ -1597,7 +1614,7 @@ func TestWheelRepeatThrottled(t *testing.T) {
 	now := time.Unix(2000, 0)
 	app.timeNow = func() time.Time { return now }
 
-	wheelDown := tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown}
+	wheelDown := tea.MouseWheelMsg{Button: tea.MouseWheelDown}
 	app.handleMouse(wheelDown)
 	if got := app.history.list.cursor; got != 3 {
 		t.Fatalf("滚轮下滚一次应下移 3 行，实际 %d", got)

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -236,7 +236,7 @@ func renderCatRow(cat model.PlaylistCategory, width int, selected, focused bool)
 			return styleAccent.Render("▌") + styleSelected.Render(inner)
 		}
 		return styleAccent.Render("▌") +
-			lipgloss.NewStyle().Background(lipgloss.TerminalColor(colorSelect)).Foreground(colorAccent).Render(inner)
+			lipgloss.NewStyle().Background(colorSelect).Foreground(colorAccent).Render(inner)
 	}
 	return padStyled(" "+styleText.Render(truncate(label, width-2))+" ", width)
 }
@@ -317,10 +317,10 @@ func (a *App) renderPlaylistCard(pl model.Playlist, width int, selected, focused
 		lines = append(lines, padRight(dl, textW))
 	}
 
-	bg := lipgloss.TerminalColor(colorSelect)
-	nameFg := lipgloss.TerminalColor(colorText)
-	metaFg := lipgloss.TerminalColor(colorMuted)
-	descFg := lipgloss.TerminalColor(colorFaint)
+	bg := colorSelect
+	nameFg := colorText
+	metaFg := colorMuted
+	descFg := colorFaint
 	bold := false
 	lead := " "
 	if selected {
@@ -622,10 +622,9 @@ func (a *App) onDiscoverSongs(msg discoverSongsMsg) (tea.Model, tea.Cmd) {
 // ---- 鼠标 ----
 
 // handleDiscoverMouse 处理推荐页三栏的点击（命中区由渲染时登记）。
-func (a *App) handleDiscoverMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleDiscoverMouse(cx, cy int) (tea.Model, tea.Cmd) {
 	g := a.discoverGeom
 	d := &a.discover
-	cx, cy := msg.X, msg.Y
 
 	switch {
 	case g.catN > 0 && cx >= g.catX0 && cx <= g.catX1 && cy >= g.catY0 && cy < g.catY0+g.catN:

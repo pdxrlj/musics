@@ -2,16 +2,14 @@ package ui
 
 // 终端高清图像层：把专辑封面按终端能力渲染成「像素级」画面。
 //
-// 调研过几个开源方案后的取舍：
-//   - github.com/blacktop/go-termimg / chafa / timg：能力最全（Kitty / Sixel / iTerm2 /
-//     半块字符），但 go-termimg 的协议探测会向 stdin 发查询并读取回复，和 Bubble Tea
-//     抢输入；它的输出也假定「整屏由自己画」，没有配合 TUI 差量渲染的游标控制。
-//   - Sixel：会推进光标并占掉若干行，Bubble Tea 逐行写屏时行号会对不上，之前的满屏
-//     花屏就是这么来的，因此这里默认不启用。
-//   - 最终方案：Kitty 图形协议（kitty / Ghostty / WezTerm 等支持，C=1 不移动光标、
-//     q=2 不回包、按 image id 可精确删除）+ 全终端通用的 24 位色「象限块」渲染
-//     （每个字符格 2×2 像素，比半块字符分辨率翻倍）。所有协议序列都只塞进占位行的
-//     零宽位置，整帧宽度/行数不变，不会破坏 TUI 布局。
+// 普通终端使用 Bubble Tea v2 自带的 View.Images（Kitty / iTerm2），不支持图形
+// 协议的终端退回 24 位色「象限块」（每字符格 2×2 子像素）；没有封面图或关闭封面
+// 时显示按来源生成的字符封面。
+//
+// Windows 上的 WezTerm 经 ConPTY 转发时，iTerm2 内联图在光标隐藏（DECTCEM 关闭）
+// 期间发出的光标定位会被 ConPTY 丢掉，图片会画到错误位置。Bubble Tea v2 渲染器
+// 每帧都会隐藏光标，因此这里为 WezTerm 保留一条专门的 iTerm2 输出通道：由
+// OutputWriter 在每帧文本写完后，显示光标、按绝对坐标发图、再隐藏光标。
 
 import (
 	"bytes"
@@ -20,7 +18,10 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"runtime"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 type imageProtocol int
@@ -74,12 +75,8 @@ func detectImageProtocol() imageProtocol {
 		os.Getenv("GHOSTTY_RESOURCES_DIR") != "",
 		prog == "ghostty":
 		return imgKitty
-	// WezTerm 的 Kitty 图形协议在 Windows ConPTY 下不生效（APC 序列会被吞），
-	// 但它完整支持 iTerm2 内联图协议，实测可用，所以 WezTerm 走 iTerm2 协议。
-	case prog == "wezterm",
-		os.Getenv("WEZTERM_EXECUTABLE") != "",
-		prog == "iterm.app",
-		prog == "iterm2":
+	case prog == "iterm.app", prog == "iterm2",
+		prog == "wezterm", os.Getenv("WEZTERM_EXECUTABLE") != "":
 		return imgIterm
 	}
 	return imgQuadrant
@@ -103,11 +100,44 @@ func parseImageMode(mode string) imageProtocol {
 // SetImageMode 设置封面渲染协议：auto / kitty / iterm2 / quadrant / off。
 func (a *App) SetImageMode(mode string) {
 	a.imgProto = parseImageMode(mode)
-	// 协议切换后旧的图形放置状态作废。
-	a.imgPlaced = map[string]imgPlacement{}
-	a.imgPrevLines = nil
-	a.kittyB64 = nil
 	a.artReqs = a.artReqs[:0]
+	a.frameImages = a.frameImages[:0]
+	a.itermB64 = nil
+	a.setOverlaySeq("")
+}
+
+// isWezTerm 判断当前是否运行在 WezTerm 中（auto 与显式 --image iterm2 都适用）。
+func isWezTerm() bool {
+	return strings.EqualFold(os.Getenv("TERM_PROGRAM"), "wezterm") ||
+		os.Getenv("WEZTERM_EXECUTABLE") != ""
+}
+
+// conptyIterm 判断是否需要走 WezTerm/ConPTY 的 iTerm2 专用发图通道。
+func (a *App) conptyIterm() bool {
+	return a.imgProto == imgIterm && runtime.GOOS == "windows" && isWezTerm()
+}
+
+// setOverlaySeq 更新给 OutputWriter 追加的封面序列（writer 与 View 共享）。
+func (a *App) setOverlaySeq(seq string) {
+	a.overlayMu.Lock()
+	a.overlaySeq = seq
+	a.overlayMu.Unlock()
+}
+
+// ImageOptions 返回需要传给 Bubble Tea 的图像协议选项。
+// Kitty / iTerm2 可执行文件路径显式指定，避免 v2 自动探测在部分终端里
+// 退化成半块字符；其余协议走本包自己的象限块或字符封面，不启用 View.Images。
+func (a *App) ImageOptions() []tea.ProgramOption {
+	if a.coverOff || a.conptyIterm() {
+		return nil
+	}
+	switch a.imgProto {
+	case imgKitty:
+		return []tea.ProgramOption{tea.WithImageProtocol(tea.ImageProtocolKitty)}
+	case imgIterm:
+		return []tea.ProgramOption{tea.WithImageProtocol(tea.ImageProtocolITerm2)}
+	}
+	return nil
 }
 
 // overlayArt 判断当前协议是否使用「占位 + 帧尾发图」的覆盖式渲染（Kitty / iTerm2 内联图）。
@@ -372,9 +402,6 @@ const (
 	artDigitBase     = 0x10 // 0x10..0x19 依次表示数字 0..9
 )
 
-// imgSentinel 是第 0 个图像请求的哨兵，保留给测试与单图场景直接使用。
-var imgSentinel = artSentinel(0)
-
 // artSentinel 返回第 i 个图像请求的占位哨兵。
 func artSentinel(i int) string {
 	if i < 0 {
@@ -441,112 +468,6 @@ func stripArtLine(line string, y int, cb func(x, y, reqIdx int)) string {
 	return out.String()
 }
 
-const kittyChunkSize = 4096
-
-// kittyDeleteSeq 按 image id 删除终端上已绘制的图像。
-func kittyDeleteSeq(id int) string {
-	if id <= 0 {
-		return ""
-	}
-	return "\x1b_Ga=d,d=I,i=" + itoa(id) + ",q=2\x1b\\"
-}
-
-// artDeleteSeq 返回当前协议下删除一张已绘制图像的序列。
-// iTerm2 内联图没有独立的删除指令，离开页面后覆盖单元格即可清掉。
-func (a *App) artDeleteSeq(id int) string {
-	if a.imgProto != imgKitty {
-		return ""
-	}
-	return kittyDeleteSeq(id)
-}
-
-// itermTransmitSeq 用 iTerm2 内联图协议在光标处显示 PNG。
-// doNotMoveCursor=1 是 WezTerm 支持的扩展，发完图光标不动，方便嵌入整帧渲染。
-func itermTransmitSeq(encoded string, cols, rows int) string {
-	if encoded == "" || cols < 1 || rows < 1 {
-		return ""
-	}
-	return "\x1b]1337;File=inline=1;width=" + itoa(cols) + ";height=" + itoa(rows) +
-		";doNotMoveCursor=1:" + encoded + "\x07"
-}
-
-// kittyEncoded 把图片缩放到 cols×rows 对应的像素尺寸并编码成 PNG base64。
-// 结果按 key+尺寸缓存，WezTerm 这类需要补发图像的终端重发时不用重新编码。
-func (a *App) kittyEncoded(key string, img image.Image, cols, rows int) string {
-	if img == nil || cols < 1 || rows < 1 {
-		return ""
-	}
-	ck := key + "|" + itoa(cols) + "x" + itoa(rows)
-	if a.kittyB64 == nil {
-		a.kittyB64 = map[string]string{}
-	}
-	if s, ok := a.kittyB64[ck]; ok {
-		return s
-	}
-	// 给到每格 12×24 像素的余量，比字符格更细腻；太大反而传输慢。
-	pw, ph := cols*12, rows*24
-	if pw > 960 {
-		pw = 960
-	}
-	if ph > 960 {
-		ph = 960
-	}
-	resized := resizeRGBA(img, pw, ph)
-	if resized == nil {
-		return ""
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, resized); err != nil {
-		return ""
-	}
-	encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
-	if len(a.kittyB64) >= 64 {
-		a.kittyB64 = map[string]string{}
-	}
-	a.kittyB64[ck] = encoded
-	return encoded
-}
-
-// kittyTransmitSeq 把已编码的 PNG base64 按 Kitty 协议分块传输并显示在光标处。
-// C=1 不移动光标，q=2 关闭终端回包（避免污染 Bubble Tea 的输入流）。
-func kittyTransmitSeq(id int, encoded string, cols, rows int) string {
-	if encoded == "" || cols < 1 || rows < 1 {
-		return ""
-	}
-	var sb strings.Builder
-	control := "a=T,f=100,i=" + itoa(id) + ",c=" + itoa(cols) + ",r=" + itoa(rows) + ",C=1,q=2"
-	for off := 0; off < len(encoded); off += kittyChunkSize {
-		end := off + kittyChunkSize
-		if end > len(encoded) {
-			end = len(encoded)
-		}
-		more := 0
-		if end < len(encoded) {
-			more = 1
-		}
-		sb.WriteString("\x1b_G")
-		if off == 0 {
-			sb.WriteString(control)
-			sb.WriteString(",m=")
-		} else {
-			sb.WriteString("m=")
-		}
-		sb.WriteString(itoa(more))
-		sb.WriteByte(';')
-		sb.WriteString(encoded[off:end])
-		sb.WriteString("\x1b\\")
-	}
-	return sb.String()
-}
-
-// isCellBoundImages 判断终端是否把 Kitty 图像绑定在单元格上。
-// WezTerm 属于这种实现：单元格被重新写入文字/空格时可能盖住或擦掉图像，
-// 所以覆盖到图像区域的行一旦重绘，需要把图像补发一次。
-func isCellBoundImages() bool {
-	return os.Getenv("WEZTERM_EXECUTABLE") != "" ||
-		strings.EqualFold(os.Getenv("TERM_PROGRAM"), "wezterm")
-}
-
 // ---- 封面块（发光边框 + 高清内容） ----
 
 // artWidthFor 返回高度为 h 行的封面块宽度，使内部像素接近正方形。
@@ -570,14 +491,6 @@ func (a *App) requestArt(key string, cols, rows int) string {
 	idx := len(a.artReqs)
 	a.artReqs = append(a.artReqs, artRequest{key: key, cols: cols, rows: rows})
 	return artSentinel(idx)
-}
-
-// imgPlacement 记录终端上当前已放置的 Kitty 图像，用来判断是否需要重发或删除。
-type imgPlacement struct {
-	key        string
-	id         int
-	x, y       int
-	cols, rows int
 }
 
 // artBlock 返回 w×h 的封面块（含圆角边框），每行显示宽度恰为 w。
@@ -740,62 +653,15 @@ func frameEdge(c1, c2 rgb, row, rows int, ch string) string {
 	return fgSeq(lerpRGB(c1, c2, t), ch)
 }
 
-// artCommit 是一帧里要提交的图像放置状态：只有这一帧真的写出到终端
-// （Writer 里检测到 ctl 序列）才生效，避免 Bubble Tea 在两次刷新之间
-// 合并多帧、丢掉其中某帧的发图序列却把状态记成已放置。
-type artCommit struct {
-	ctl    string
-	lines  []string
-	placed map[string]imgPlacement
-}
-
-// ArtWriter 返回包装过的终端输出：真正写出含发图序列的帧时提交图像放置状态。
-func (a *App) ArtWriter(out io.Writer) io.Writer {
-	return &artWriter{out: out, app: a}
-}
-
-type artWriter struct {
-	out io.Writer
-	app *App
-}
-
-func (w *artWriter) Write(p []byte) (int, error) {
-	w.app.commitArtFrame(p)
-	return w.out.Write(p)
-}
-
-// commitArtFrame 在当前写出的帧包含待提交的发图序列时，提交放置状态。
-func (a *App) commitArtFrame(p []byte) {
-	a.artMu.Lock()
-	defer a.artMu.Unlock()
-	pend := a.artPending
-	if pend == nil || pend.ctl == "" {
-		return
-	}
-	if !bytes.Contains(p, []byte(pend.ctl)) {
-		return
-	}
-	a.imgPlaced = pend.placed
-	a.imgPrevLines = pend.lines
-	a.artPending = nil
-}
-
-// resetArtPlacement 清空已放置记录，让下一次渲染重新发送全部图像（清屏/换协议后用）。
-func (a *App) resetArtPlacement() {
-	a.artMu.Lock()
-	defer a.artMu.Unlock()
-	a.imgPlaced = map[string]imgPlacement{}
-	a.imgPrevLines = nil
-	a.artPending = nil
-}
-
-// applyArtOverlay 在整帧拼好后处理封面占位符：
-//   - 象限块 / 关闭：哨兵直接抹掉，不输出任何图形序列。
-//   - Kitty / iTerm2 内联图：先去掉全部哨兵，再把「整帧文本写完之后」要执行的
-//     发图/删图序列用保存/恢复光标包起来附在帧尾（按绝对坐标定位），避免后续文字盖住图像。
+// applyArtOverlay 收集整帧里的封面占位哨兵，替换成零宽空串：
+//   - 象限块 / 关闭：只把哨兵抹掉，不产生图像。
+//   - Kitty / iTerm2：按哨兵所在的屏幕坐标登记 tea.Image，交给 Bubble Tea v2
+//     的 View.Images 统一绘制与维护，不再手写终端控制序列。
 func (a *App) applyArtOverlay(frame string) string {
 	reqs := a.artReqs
 	a.artReqs = a.artReqs[:0]
+	a.frameImages = a.frameImages[:0]
+	a.setOverlaySeq("")
 
 	if !a.overlayArt() {
 		lines := strings.Split(frame, "\n")
@@ -805,18 +671,12 @@ func (a *App) applyArtOverlay(frame string) string {
 		return strings.Join(lines, "\n")
 	}
 
-	a.artMu.Lock()
-	defer a.artMu.Unlock()
-	a.artPending = nil
-
 	type wanted struct {
-		slot       string
 		key        string
 		x, y       int
 		cols, rows int
 	}
 	var list []wanted
-	seen := map[string]int{}
 	lines := strings.Split(frame, "\n")
 	for y, line := range lines {
 		lines[y] = stripArtLine(line, y, func(x, yy, reqIdx int) {
@@ -827,109 +687,133 @@ func (a *App) applyArtOverlay(frame string) string {
 			if r.key == "" || r.cols < 1 || r.rows < 1 {
 				return
 			}
-			slot := r.key + "|" + itoa(r.cols) + "x" + itoa(r.rows)
-			if n := seen[slot]; n > 0 {
-				slot += "#" + itoa(n)
-			}
-			seen[slot]++
-			list = append(list, wanted{slot: slot, key: r.key, x: x, y: yy, cols: r.cols, rows: r.rows})
+			list = append(list, wanted{key: r.key, x: x, y: yy, cols: r.cols, rows: r.rows})
 		})
 	}
-	frame = strings.Join(lines, "\n")
-
-	prev := a.imgPrevLines
-	if a.imgPlaced == nil {
-		a.imgPlaced = map[string]imgPlacement{}
-	}
-	next := make(map[string]imgPlacement, len(list))
-	var deletes, sends []string
 	for _, w := range list {
-		old, ok := a.imgPlaced[w.slot]
-		// WezTerm 等把图像绑在单元格上的终端：覆盖到图像的行一旦重绘，
-		// 图像可能被盖住或擦掉，需要补发一次。
-		dirty := false
-		if a.imgCellBound && len(prev) > 0 {
-			for r := w.y; r < w.y+w.rows; r++ {
-				cur, oldLine := "", ""
-				if r >= 0 && r < len(lines) {
-					cur = lines[r]
-				}
-				if r >= 0 && r < len(prev) {
-					oldLine = prev[r]
-				}
-				if cur != oldLine {
-					dirty = true
-					break
-				}
-			}
-		}
-		if ok && !dirty && old.key == w.key && old.x == w.x && old.y == w.y && old.cols == w.cols && old.rows == w.rows {
-			next[w.slot] = old
-			continue
-		}
-		if ok {
-			if seq := a.artDeleteSeq(old.id); seq != "" {
-				deletes = append(deletes, seq)
-			}
-		}
 		img := a.coverImages[w.key]
 		if img == nil {
 			continue
 		}
-		encoded := a.kittyEncoded(w.key, img, w.cols, w.rows)
+		a.frameImages = append(a.frameImages, tea.Image{
+			Image:  img,
+			Key:    w.key,
+			X:      w.x,
+			Y:      w.y,
+			Width:  w.cols,
+			Height: w.rows,
+			Fit:    tea.FitCover,
+		})
+	}
+	if a.conptyIterm() {
+		a.setOverlaySeq(a.conptyItermSeq(a.frameImages))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// conptyItermSeq 生成 WezTerm/ConPTY 可用的 iTerm2 发图序列。
+// 关键点：发图前先显示光标（\x1b[?25h），否则 ConPTY 会丢掉图片原点定位；
+// 发完用保存/恢复光标包住，再把光标隐藏回去。
+func (a *App) conptyItermSeq(images []tea.Image) string {
+	var body strings.Builder
+	for _, im := range images {
+		if im.Image == nil || im.Width < 1 || im.Height < 1 {
+			continue
+		}
+		encoded := a.itermEncoded(im.Key, im.Image, im.Width, im.Height)
 		if encoded == "" {
 			continue
 		}
-		id := a.imgNextID + 1
-		a.imgNextID = id
-		next[w.slot] = imgPlacement{key: w.key, id: id, x: w.x, y: w.y, cols: w.cols, rows: w.rows}
-		pos := "\x1b[" + itoa(w.y+1) + ";" + itoa(w.x+1) + "H"
-		if a.imgProto == imgIterm {
-			sends = append(sends, pos+itermTransmitSeq(encoded, w.cols, w.rows))
-		} else {
-			sends = append(sends, pos+kittyTransmitSeq(id, encoded, w.cols, w.rows))
-		}
+		body.WriteString("\x1b[")
+		body.WriteString(itoa(im.Y + 1))
+		body.WriteByte(';')
+		body.WriteString(itoa(im.X + 1))
+		body.WriteByte('H')
+		body.WriteString("\x1b]1337;File=inline=1;width=")
+		body.WriteString(itoa(im.Width))
+		body.WriteString(";height=")
+		body.WriteString(itoa(im.Height))
+		body.WriteString(";preserveAspectRatio=0;doNotMoveCursor=1:")
+		body.WriteString(encoded)
+		body.WriteByte(0x07)
 	}
-	// 不再显示的图按 id 删除。
-	for slot, old := range a.imgPlaced {
-		if _, ok := next[slot]; !ok {
-			if seq := a.artDeleteSeq(old.id); seq != "" {
-				deletes = append(deletes, seq)
-			}
-		}
+	if body.Len() == 0 {
+		return ""
 	}
-	if len(deletes) == 0 && len(sends) == 0 {
-		// 没有要发送的序列（例如 iTerm2 模式下图像离屏）：放置记录直接更新即可。
-		a.imgPlaced = next
-		a.imgPrevLines = append([]string(nil), lines...)
-		return frame
+	var out strings.Builder
+	out.WriteString("\x1b7\r\x1b[?25h") // 保存光标 → 显示光标（必须先于定位生效）
+	out.WriteString(body.String())
+	out.WriteString("\x1b8\x1b[?25l") // 恢复光标 → 重新隐藏
+	return out.String()
+}
+
+// itermEncoded 把图片缩放到 im.Width×im.Height 字符格对应的像素并编码成 PNG base64。
+// 结果按 key+尺寸缓存，界面反复刷新时不用重复缩放与编码。
+func (a *App) itermEncoded(key string, img image.Image, cols, rows int) string {
+	if img == nil || cols < 1 || rows < 1 {
+		return ""
 	}
-	var ctl strings.Builder
-	// WezTerm 在光标隐藏（DECRST ?25l，Bubble Tea 启动后默认隐藏光标）时会把
-	// iTerm2 内联图画到屏幕左下角，这里发图期间临时显示光标，结束后再隐藏回去。
-	if a.imgProto == imgIterm {
-		ctl.WriteString("\x1b[?25h")
+	ck := key + "|" + itoa(cols) + "x" + itoa(rows)
+	if a.itermB64 == nil {
+		a.itermB64 = make(map[string]string)
 	}
-	ctl.WriteString("\x1b7") // 保存光标
-	// Bubble Tea 的差量渲染逐行比较，与上一帧完全相同的行会整行跳过（连同行尾拼的
-	// 控制序列）。补发同一张图时控制序列本来与上一帧逐字节相同，会被整行跳过，
-	// 于是被重绘行擦掉的图像永远补不回来，屏幕上就出现横向黑带。
-	// 保存光标后插入一个只移动光标列号的帧序号：后面的发图序列都自带绝对定位，
-	// 结束时恢复光标，所以它没有任何可见效果，只保证帧尾每次都不一样、一定被写出。
-	a.artNonce++
-	ctl.WriteString("\x1b[" + itoa(a.artNonce%9+1) + "G")
-	for _, d := range deletes {
-		ctl.WriteString(d)
+	if s, ok := a.itermB64[ck]; ok {
+		return s
 	}
-	for _, s := range sends {
-		ctl.WriteString(s)
+	pw, ph := cols*12, rows*24
+	if pw > 960 {
+		pw = 960
 	}
-	ctl.WriteString("\x1b8") // 恢复光标
-	if a.imgProto == imgIterm {
-		ctl.WriteString("\x1b[?25l")
+	if ph > 960 {
+		ph = 960
 	}
-	ctlStr := ctl.String()
-	// 放置状态延迟到真正写出这一帧时再提交（见 commitArtFrame）。
-	a.artPending = &artCommit{ctl: ctlStr, lines: append([]string(nil), lines...), placed: next}
-	return frame + ctlStr
+	resized := resizeRGBA(img, pw, ph)
+	if resized == nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, resized); err != nil {
+		return ""
+	}
+	encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
+	if len(a.itermB64) >= 64 {
+		a.itermB64 = make(map[string]string)
+	}
+	a.itermB64[ck] = encoded
+	return encoded
+}
+
+// OutputWriter 返回包装后的终端输出。WezTerm/ConPTY 的 iTerm2 模式会在每帧文本写完后
+// 追加显示光标+绝对定位的发图序列；其它终端直接透传。
+func (a *App) OutputWriter(out io.Writer) io.Writer {
+	if !a.conptyIterm() {
+		return out
+	}
+	return &overlayWriter{out: out, app: a}
+}
+
+type overlayWriter struct {
+	out io.Writer
+	app *App
+}
+
+func (w *overlayWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	if err != nil {
+		return n, err
+	}
+	// 退出 alt screen 的清理帧不能再往上画封面，否则会留在主屏幕。
+	if bytes.Contains(p, []byte("\x1b[?1049l")) {
+		return n, nil
+	}
+	w.app.overlayMu.Lock()
+	seq := w.app.overlaySeq
+	w.app.overlayMu.Unlock()
+	if seq == "" {
+		return n, nil
+	}
+	if _, werr := io.WriteString(w.out, seq); werr != nil {
+		return n, werr
+	}
+	return n, nil
 }

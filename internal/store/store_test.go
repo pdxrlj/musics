@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/guohuiyuan/music-lib/model"
@@ -84,6 +85,68 @@ func TestHistoryRemoveAndClear(t *testing.T) {
 	}
 	if records, _ := db.History(10); len(records) != 0 {
 		t.Fatalf("清空后应为空，实际 %d 条", len(records))
+	}
+}
+
+func TestSearchHistoryRoundTrip(t *testing.T) {
+	db := newTestStore(t)
+	for _, kw := range []string{"周杰伦", "晴天", "  林俊杰  "} {
+		if err := db.AddSearchHistory(kw); err != nil {
+			t.Fatalf("写入搜索历史失败: %v", err)
+		}
+	}
+	items, err := db.SearchHistory(10)
+	if err != nil {
+		t.Fatalf("读取搜索历史失败: %v", err)
+	}
+	want := []string{"林俊杰", "晴天", "周杰伦"}
+	if len(items) != len(want) {
+		t.Fatalf("搜索历史条数应为 %d，实际 %v", len(want), items)
+	}
+	for i := range want {
+		if items[i] != want[i] {
+			t.Fatalf("第 %d 条应为 %q，实际 %q", i, want[i], items[i])
+		}
+	}
+
+	// 重复搜索会把它移到最前，而不是新增一条。
+	if err := db.AddSearchHistory("周杰伦"); err != nil {
+		t.Fatalf("更新搜索历史失败: %v", err)
+	}
+	items, _ = db.SearchHistory(10)
+	if len(items) != 3 || items[0] != "周杰伦" {
+		t.Fatalf("重复关键词应移到最前且不重复: %v", items)
+	}
+
+	if err := db.RemoveSearchHistory("晴天"); err != nil {
+		t.Fatalf("删除搜索历史失败: %v", err)
+	}
+	items, _ = db.SearchHistory(10)
+	if len(items) != 2 || items[0] != "周杰伦" || items[1] != "林俊杰" {
+		t.Fatalf("删除一条后结果不对: %v", items)
+	}
+
+	if err := db.ClearSearchHistory(); err != nil {
+		t.Fatalf("清空搜索历史失败: %v", err)
+	}
+	if items, _ := db.SearchHistory(10); len(items) != 0 {
+		t.Fatalf("清空后应为空，实际 %v", items)
+	}
+}
+
+func TestSearchHistoryLimit(t *testing.T) {
+	db := newTestStore(t)
+	for i := 0; i < searchHistoryLimit+5; i++ {
+		if err := db.AddSearchHistory("kw" + strconv.Itoa(i)); err != nil {
+			t.Fatalf("写入失败: %v", err)
+		}
+	}
+	items, err := db.SearchHistory(0)
+	if err != nil {
+		t.Fatalf("读取失败: %v", err)
+	}
+	if len(items) > searchHistoryLimit {
+		t.Fatalf("最多保留 %d 条，实际 %d 条", searchHistoryLimit, len(items))
 	}
 }
 

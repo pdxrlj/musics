@@ -3,7 +3,7 @@ package ui
 import (
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // mouseState 记录上一次点击，用于识别双击。
@@ -34,17 +34,31 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// 鼠标操作也算一次新的交互，打断 esc 的退出确认。
 	a.escAt = time.Time{}
 
-	// 拖动中：按住左键在进度条上移动就持续跳转，松手结束。
-	if msg.Action == tea.MouseActionMotion && a.drag != nil {
-		a.seekToBar(a.drag.bar, msg.X)
+	switch m := msg.(type) {
+	case tea.MouseMotionMsg:
+		// 拖动中：按住左键在进度条上移动就持续跳转，松手结束。
+		if a.drag != nil {
+			a.seekToBar(a.drag.bar, m.X)
+		}
 		return a, nil
-	}
-	if msg.Action == tea.MouseActionRelease {
+	case tea.MouseReleaseMsg:
 		a.drag = nil
 		return a, nil
+	case tea.MouseWheelMsg:
+		return a.handleWheel(m.Button)
+	case tea.MouseClickMsg:
+		if m.Button != tea.MouseLeft {
+			return a, nil
+		}
+		return a.handleClick(m.X, m.Y)
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	return a, nil
+}
+
+// handleWheel 处理滚轮：浮层里滚动光标，列表里滚动三行。
+func (a *App) handleWheel(button tea.MouseButton) (tea.Model, tea.Cmd) {
+	switch button {
+	case tea.MouseWheelUp:
 		if a.isWheelRepeatThrottled("wheelup") {
 			return a, nil
 		}
@@ -55,7 +69,7 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return a, a.handleNowKey("k")
 		}
 		return a, a.scrollBy(-3)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		if a.isWheelRepeatThrottled("wheeldown") {
 			return a, nil
 		}
@@ -67,14 +81,16 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return a, a.scrollBy(3)
 	}
-	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
-		return a, nil
-	}
+	return a, nil
+}
+
+// handleClick 处理左键点击。
+func (a *App) handleClick(x, y int) (tea.Model, tea.Cmd) {
 	a.navFocus = false
 
 	// 来源浮层在最上层：点选项直接确认，点别处关闭。
 	if a.picker.open {
-		idx := a.picker.geom.start + (msg.Y - a.picker.geom.top)
+		idx := a.picker.geom.start + (y - a.picker.geom.top)
 		if a.picker.geom.count > 0 && idx >= 0 && idx < a.picker.geom.start+a.picker.geom.count {
 			return a, a.applySourcePick(idx)
 		}
@@ -85,7 +101,7 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	bodyH := a.bodyHeight()
 	// 导航（侧边栏或窄屏顶部标签）
 	for _, span := range a.navSpans() {
-		if !span.hit(msg.X, msg.Y) {
+		if !span.hit(x, y) {
 			continue
 		}
 		if a.tab == span.tab {
@@ -96,12 +112,12 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		a.showError = false
 		return a, a.switchTab(span.tab)
 	}
-	if sw := a.sidebarWidth(); sw > 0 && msg.X < sw-1 {
+	if sw := a.sidebarWidth(); sw > 0 && x < sw-1 {
 		// 侧边栏底部的「正在播放」卡片：点击打开全屏播放页。
-		if msg.Y >= sidebarNavTop+len(tabTitles) && msg.Y >= bodyH-6 {
+		if y >= sidebarNavTop+len(tabTitles) && y >= bodyH-6 {
 			return a, a.openNowPlaying()
 		}
-		if msg.Y < sidebarNavTop+len(tabTitles) {
+		if y < sidebarNavTop+len(tabTitles) {
 			// 点在侧边栏空白处，不往下穿透。
 			return a, nil
 		}
@@ -109,15 +125,15 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// 播放条：进度条行按下即跳转并开始拖动，控制条行点击切换播放/暂停。
 	switch {
-	case a.nowBar.hit(msg.X, msg.Y) || a.bottomBar.hit(msg.X, msg.Y):
+	case a.nowBar.hit(x, y) || a.bottomBar.hit(x, y):
 		bar := a.nowBar
-		if a.bottomBar.hit(msg.X, msg.Y) {
+		if a.bottomBar.hit(x, y) {
 			bar = a.bottomBar
 		}
 		a.drag = &dragState{bar: bar}
-		a.seekToBar(bar, msg.X)
+		a.seekToBar(bar, x)
 		return a, nil
-	case msg.Y == bodyH+1:
+	case y == bodyH+1:
 		a.player.Toggle()
 		return a, nil
 	}
@@ -142,20 +158,20 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// 推荐页：三栏各自响应点击，左栏顶部封面与「s 换源」打开来源选择。
 	if a.tab == TabDiscover {
-		return a.handleDiscoverMouse(msg)
+		return a.handleDiscoverMouse(x, y)
 	}
 
 	// 排行页：页头来源胶囊换源，左栏榜单目录选榜，右栏列表选歌。
 	if a.tab == TabRank {
 		for _, chip := range a.rankGeom.chips {
-			if msg.Y == chip.y && msg.X >= chip.x0 && msg.X <= chip.x1 {
+			if y == chip.y && x >= chip.x0 && x <= chip.x1 {
 				return a, a.applySourcePick(chip.idx)
 			}
 		}
 		g := a.rankGeom
-		if g.listN > 0 && msg.X >= g.listX0 && msg.X <= g.listX1 &&
-			msg.Y >= g.listY0 && msg.Y < g.listY0+g.listN {
-			row := msg.Y - g.listY0
+		if g.listN > 0 && x >= g.listX0 && x <= g.listX1 &&
+			y >= g.listY0 && y < g.listY0+g.listN {
+			row := y - g.listY0
 			if row >= 0 && row < len(g.listRowIdx) {
 				if idx := g.listRowIdx[row]; idx >= 0 {
 					a.clickRankEntry(idx)
@@ -165,17 +181,27 @@ func (a *App) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// 搜索页来源封面：点预览区封面直接打开来源选择。
+	// 搜索页建议列表：点某一行直接按该关键词搜索。
 	if a.tab == TabSearch {
+		if a.searchShowingSuggestions() {
+			g := a.search.suggestGeom
+			row := y - g.y0
+			if g.count > 0 && x >= g.x0 && x <= g.x1 && row >= 0 && row < g.count {
+				return a, a.clickSuggestionRow(row)
+			}
+			if row >= 0 {
+				return a, nil
+			}
+		}
 		if x0, x1, y0, y1, ok := a.searchHeroRect(); ok &&
-			msg.X >= x0 && msg.X <= x1 && msg.Y >= y0 && msg.Y <= y1 {
+			x >= x0 && x <= x1 && y >= y0 && y <= y1 {
 			a.openSourcePicker()
 			return a, nil
 		}
 	}
 
 	// 歌曲列表
-	row := msg.Y - a.listTop()
+	row := y - a.listTop()
 	if row < 0 || row >= a.listRows() {
 		return a, nil
 	}

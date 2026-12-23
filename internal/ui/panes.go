@@ -3,7 +3,7 @@ package ui
 import (
 	"sort"
 
-	"github.com/charmbracelet/bubbles/textinput"
+	"charm.land/bubbles/v2/textinput"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -170,6 +170,23 @@ type searchPane struct {
 	sortMode  sortMode
 	sortDesc  bool
 	list      songList
+
+	history         []string // 最近搜索关键词，最新的在最前
+	hotWords        []string // 热门推荐搜索词（来自当前来源热歌）
+	hotLabel        string   // 热门推荐来源名称
+	hotTried        bool
+	suggestSel      int
+	suggestOff      int
+	suggestBrowsing bool // 正在用上下键浏览建议（输入框内容由建议填充）
+	suggestGeom     suggestionGeom
+}
+
+// suggestionGeom 记录搜索建议列表在屏幕上的位置，供鼠标命中。
+type suggestionGeom struct {
+	x0, x1 int
+	y0     int
+	count  int
+	start  int
 }
 
 // sortMode 是搜索结果的排序方式。

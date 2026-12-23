@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"music_demo/internal/catalog"
 	"music_demo/internal/media"
@@ -71,13 +71,6 @@ func main() {
 	_ = player.Preflight()
 
 	app := ui.New(cat, db, player)
-	opts := []tea.ProgramOption{
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(), // 开启鼠标：点标签、点行、滚轮、拖进度条
-		// 包装输出：只有真正写到终端的帧才提交图像放置状态，
-		// 防止 Bubble Tea 合并多帧时丢失发图序列。
-		tea.WithOutput(app.ArtWriter(os.Stdout)),
-	}
 
 	// 封面模式：真实封面一律用字符流/图形协议渲染，不走会推进光标的 Sixel。
 	switch strings.ToLower(strings.TrimSpace(*cover)) {
@@ -94,6 +87,9 @@ func main() {
 		app.SetImageMode(mode)
 	}
 
+	// 普通终端由 v2 按 View.Images 统一绘制封面；WezTerm/ConPTY 的 iTerm2 通道
+	// 由 OutputWriter 在每帧文本后追加带光标可见切换的发图序列。
+	opts := append([]tea.ProgramOption{tea.WithOutput(app.OutputWriter(os.Stdout))}, app.ImageOptions()...)
 	program := tea.NewProgram(app, opts...)
 	if _, err := program.Run(); err != nil {
 		log.Fatal(err)

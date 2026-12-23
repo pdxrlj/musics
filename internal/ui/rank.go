@@ -1,10 +1,11 @@
 package ui
 
 import (
+	"image/color"
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/catalog"
@@ -206,7 +207,8 @@ func (a *App) rankSourceChips(x, y int) (string, []chipHit) {
 	for i, src := range a.rankSources {
 		var chip string
 		if i == a.rank.srcIdx {
-			chip = styleTabOn.Render(" " + padRight(truncate(src.Badge, 4), 4) + " ")
+			// styleTabOn 自带左右各 1 列内边距，内容只给 4 列，总宽正好 6。
+			chip = styleTabOn.Render(padRight(truncate(src.Badge, 4), 4))
 		} else {
 			chip = sourceTag(src.ID, src.Badge, 6)
 		}
@@ -313,7 +315,7 @@ func renderRankItemRow(tl model.TopList, width int, selected, focused bool) stri
 }
 
 // lipglossBg 用指定前景/背景色渲染文本（内部小工具，避免重复 new style）。
-func lipglossBg(bg, fg lipgloss.TerminalColor, s string) string {
+func lipglossBg(bg, fg color.Color, s string) string {
 	return lipgloss.NewStyle().Background(bg).Foreground(fg).Render(s)
 }
 

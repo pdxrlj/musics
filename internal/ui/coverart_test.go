@@ -134,7 +134,7 @@ func TestDiscoverVisiblePlaylistCoversRequested(t *testing.T) {
 
 	// 选中靠后的歌单，让后面的卡片进入可见窗口。
 	app.discover.plSel = 12
-	app.View()
+	app.viewContent()
 	app.Update(tickMsg{})
 
 	if !app.coverTried[playlistCoverKey(pls[12])] {
