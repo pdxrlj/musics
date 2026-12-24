@@ -87,6 +87,29 @@ func (a *App) discoverSongRows() int {
 	return maxInt(a.mainHeight()-4, 1)
 }
 
+// groupCategories 把接口返回的推荐分类按分组连续重排：分组按首次出现顺序、组内保持原顺序。
+// 左栏按分组连续展示，而接口返回的分类在分组之间是交错的；重排后切片下标顺序与
+// 左栏展示顺序一致，j/k 与上下键逐项移动时不会在屏幕上跨分组乱跳。
+func groupCategories(cats []model.PlaylistCategory) []model.PlaylistCategory {
+	order := make([]string, 0, 8)
+	groups := map[string][]model.PlaylistCategory{}
+	for _, cat := range cats {
+		g := strings.TrimSpace(cat.Group)
+		if g == "" {
+			g = "分类"
+		}
+		if _, ok := groups[g]; !ok {
+			order = append(order, g)
+		}
+		groups[g] = append(groups[g], cat)
+	}
+	out := make([]model.PlaylistCategory, 0, len(cats))
+	for _, g := range order {
+		out = append(out, groups[g]...)
+	}
+	return out
+}
+
 // buildCatRows 把推荐分类按 Group 分组展开成显示行。
 func buildCatRows(cats []model.PlaylistCategory) []rankRow {
 	order := make([]string, 0, 6)
@@ -542,7 +565,8 @@ func (a *App) onDiscoverCats(msg discoverCatsMsg) (tea.Model, tea.Cmd) {
 		a.setNotice("推荐分类加载失败: " + msg.err.Error())
 		return a, nil
 	}
-	d.cats = msg.cats
+	// 接口返回的分类按分组是交错的，先按展示顺序重排，避免 catSel+1 跳到其它分组。
+	d.cats = groupCategories(msg.cats)
 	d.catSel, d.catOff = 0, 0
 	d.focus = 0
 	if len(msg.cats) == 0 {
