@@ -9,6 +9,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/gopxl/beep/v2 v2.1.1
 	github.com/guohuiyuan/music-lib v1.1.1
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	modernc.org/sqlite v1.61.0
 )
 

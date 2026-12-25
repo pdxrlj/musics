@@ -32,7 +32,7 @@ func main() {
 		play     = flag.Bool("play", false, "配合 --check 额外验证 取流→缓存→解码→播放（会短暂出声）")
 		showVer  = flag.Bool("version", false, "输出版本号后退出")
 		cover    = flag.String("cover", "auto", "专辑封面：auto 有真封面图时渲染，off 不用真图只用字符封面")
-		image    = flag.String("image", "auto", "封面高清图协议：auto 自动探测 / kitty / iterm2 / quadrant 象限块 / off 关闭（也可用环境变量 MUSIC_TUI_IMAGE）")
+		image    = flag.String("image", "auto", "封面高清图协议：auto 自动探测 / kitty / iterm2 / sixel / quadrant 象限块 / off 关闭（也可用环境变量 MUSIC_TUI_IMAGE）")
 	)
 	flag.Parse()
 
@@ -72,7 +72,8 @@ func main() {
 
 	app := ui.New(cat, db, player)
 
-	// 封面模式：真实封面一律用字符流/图形协议渲染，不走会推进光标的 Sixel。
+	// 封面模式：真实封面用图形协议或字符流渲染；Kitty / iTerm2 / Sixel 都交给
+	// Bubble Tea v2 的 View.Images 统一定位与重绘。
 	switch strings.ToLower(strings.TrimSpace(*cover)) {
 	case "off", "none":
 		app.SetCoverArt(false)
@@ -87,8 +88,9 @@ func main() {
 		app.SetImageMode(mode)
 	}
 
-	// 普通终端由 v2 按 View.Images 统一绘制封面；WezTerm/ConPTY 的 iTerm2 通道
-	// 由 OutputWriter 在每帧文本后追加带光标可见切换的发图序列。
+	// 普通终端由 v2 按 View.Images 统一绘制封面（Kitty / iTerm2 / Sixel）；
+	// WezTerm/ConPTY 的 iTerm2 通道由 OutputWriter 在每帧文本后追加带光标可见
+	// 切换的发图序列。
 	opts := append([]tea.ProgramOption{tea.WithOutput(app.OutputWriter(os.Stdout))}, app.ImageOptions()...)
 	program := tea.NewProgram(app, opts...)
 	if _, err := program.Run(); err != nil {

@@ -128,9 +128,27 @@ func TestSettingsClearCoverCache(t *testing.T) {
 	app.coverTried["k"] = true
 	app.coverStats = scanDirStats(app.coverDir)
 
+	// C 只定位到清空封面缓存并进入确认态，不应立即删除文件。
 	_, cmd := app.handleKey(runeKey('C'))
+	if cmd != nil {
+		t.Fatal("C 只应进入确认态，不应立即返回清空命令")
+	}
+	if app.settingsCursor != settingsItemClearCover || !app.settingsConfirm {
+		t.Fatalf("C 应选中封面缓存项并等待确认: cursor=%d confirm=%v", app.settingsCursor, app.settingsConfirm)
+	}
+	if entries, _ := os.ReadDir(app.coverDir); len(entries) != 1 || len(app.coverImages) != 1 {
+		t.Fatal("确认前不应删除封面缓存或重置内存封面")
+	}
+	if !strings.Contains(app.statusHint(), "确认清空") {
+		t.Fatalf("确认态状态栏应提示确认清空，实际 %q", app.statusHint())
+	}
+	// 第二次 enter 才真正执行。
+	_, cmd = app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
-		t.Fatal("设置页按 C 应返回清封面缓存命令")
+		t.Fatal("确认后按 enter 应返回清空封面缓存命令")
+	}
+	if app.settingsConfirm {
+		t.Fatal("执行清空后应退出确认态")
 	}
 	_, next := app.Update(cmd())
 	if next != nil {
@@ -221,8 +239,15 @@ func TestSettingsArrowNavigationAndEnter(t *testing.T) {
 	app.player = media.NewPlayer(catalog.New(), cache, 0.5)
 	app.settingsCursor = settingsItemClearAudio
 	cmd := app.enterPressed()
+	if cmd != nil || !app.settingsConfirm {
+		t.Fatal("第一次回车只应进入清空确认态，不应立即清空")
+	}
+	if stats, _ := cache.Stats(); stats.Files != 1 {
+		t.Fatalf("确认前音频缓存不应被删除，实际 %+v", stats)
+	}
+	cmd = app.enterPressed()
 	if cmd == nil {
-		t.Fatal("选中音频缓存项回车应返回清空命令")
+		t.Fatal("确认后再次回车应返回清空命令")
 	}
 	runBatchMsgs(t, app, cmd)
 	if stats, _ := cache.Stats(); stats.Files != 0 {
@@ -236,8 +261,12 @@ func TestSettingsArrowNavigationAndEnter(t *testing.T) {
 	}
 	app.settingsCursor = settingsItemClearCover
 	cmd = app.enterPressed()
+	if cmd != nil || !app.settingsConfirm {
+		t.Fatal("第一次回车只应进入清空确认态")
+	}
+	cmd = app.enterPressed()
 	if cmd == nil {
-		t.Fatal("选中封面缓存项回车应返回清空命令")
+		t.Fatal("确认后再次回车应返回清空命令")
 	}
 	_, next := app.Update(cmd())
 	if next != nil {
@@ -245,5 +274,107 @@ func TestSettingsArrowNavigationAndEnter(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(app.coverDir); len(entries) != 0 {
 		t.Fatalf("回车后封面缓存应清空，实际 %d 个文件", len(entries))
+	}
+}
+
+// TestSettingsConfirmCanBeCancelled 校验清空缓存进入确认态后 esc / n / 移动选择都会取消，
+// 不会删除任何文件；c / C 只负责定位并进入确认态。
+func TestSettingsConfirmCanBeCancelled(t *testing.T) {
+	dir := t.TempDir()
+	cache, err := media.NewCache(dir, 5)
+	if err != nil {
+		t.Fatalf("创建缓存失败: %v", err)
+	}
+	file := filepath.Join(dir, "a.mp3")
+	if err := os.WriteFile(file, []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := newTestApp(t)
+	app.player = media.NewPlayer(catalog.New(), cache, 0.5)
+	app.tab = TabSettings
+	app.Update(app.loadSettingsStatsCmd()())
+	app.settingsCursor = settingsItemClearAudio
+
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !app.settingsConfirm {
+		t.Fatal("第一次回车应进入确认态")
+	}
+	if hint := app.statusHint(); !strings.Contains(hint, "确认清空") || !strings.Contains(hint, "esc") {
+		t.Fatalf("确认态状态栏应提示确认与取消，实际 %q", hint)
+	}
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if app.settingsConfirm || app.tab != TabSettings {
+		t.Fatalf("esc 应只取消确认态、不离开设置页: confirm=%v tab=%d", app.settingsConfirm, app.tab)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("取消后缓存文件应仍在: %v", err)
+	}
+
+	// c：定位音频缓存并进入确认态；再按 n 取消。
+	app.handleKey(runeKey('c'))
+	if app.settingsCursor != settingsItemClearAudio || !app.settingsConfirm {
+		t.Fatalf("c 应选中音频缓存并要求确认: cursor=%d confirm=%v", app.settingsCursor, app.settingsConfirm)
+	}
+	app.handleKey(runeKey('n'))
+	if app.settingsConfirm {
+		t.Fatal("n 应取消确认")
+	}
+
+	// 确认态下移动光标也会取消确认；之后 enter 只是再次进入确认，不是执行。
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	app.handleKey(runeKey('j'))
+	if app.settingsConfirm || app.settingsCursor != settingsItemClearCover {
+		t.Fatalf("移动光标应取消确认并下移: cursor=%d confirm=%v", app.settingsCursor, app.settingsConfirm)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("取消并移动后缓存文件应仍在: %v", err)
+	}
+	// C：定位封面缓存并进入确认态，同样不会立即执行。
+	app.handleKey(runeKey('C'))
+	if app.settingsCursor != settingsItemClearCover || !app.settingsConfirm {
+		t.Fatalf("C 应选中封面缓存并要求确认: cursor=%d confirm=%v", app.settingsCursor, app.settingsConfirm)
+	}
+	// 其它键（如 r 刷新）先取消确认态，不继承确认给下一次回车。
+	app.handleKey(runeKey('r'))
+	if app.settingsConfirm {
+		t.Fatal("刷新应取消确认态")
+	}
+	if _, cmd := app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil || !app.settingsConfirm {
+		t.Fatalf("取消后再次回车只应重新进入确认态: confirm=%v cmdNil=%v", app.settingsConfirm, cmd == nil)
+	}
+}
+
+// TestSettingsSpaceDoesNotTriggerSettingsActions 校验空格键在设置页仍只控制播放 / 暂停，
+// 不会切换播放模式、触发清空或进入确认态。
+func TestSettingsSpaceDoesNotTriggerSettingsActions(t *testing.T) {
+	app := newTestApp(t)
+	fake := &fakePlayer{}
+	app.player = fake
+	app.tab = TabSettings
+	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	before := app.streaming
+
+	app.settingsCursor = settingsItemMode
+	app.handleKey(space)
+	if fake.toggles != 1 || app.streaming != before {
+		t.Fatalf("空格应只切换播放/暂停: toggles=%d streaming=%v", fake.toggles, app.streaming)
+	}
+	app.settingsCursor = settingsItemClearAudio
+	app.handleKey(space)
+	if fake.toggles != 2 || app.settingsConfirm {
+		t.Fatalf("空格不应进入清空确认或执行清空: toggles=%d confirm=%v", fake.toggles, app.settingsConfirm)
+	}
+	if strings.Contains(app.noticeText, "已清空") {
+		t.Fatalf("空格不应触发清空缓存: notice=%q", app.noticeText)
+	}
+	// 确认态下按空格：取消确认，同时空格仍切换播放。
+	app.settingsCursor = settingsItemClearAudio
+	app.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !app.settingsConfirm {
+		t.Fatal("回车应进入确认态")
+	}
+	app.handleKey(space)
+	if app.settingsConfirm || fake.toggles != 3 {
+		t.Fatalf("确认态按空格应取消确认并切换播放: confirm=%v toggles=%d", app.settingsConfirm, fake.toggles)
 	}
 }

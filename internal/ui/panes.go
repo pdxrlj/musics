@@ -266,11 +266,13 @@ type rankPane struct {
 	loading  bool
 }
 
-// pickerItem 是来源选择浮层里的一项；idx=-1 表示「全部来源」。
+// pickerItem 是来源选择浮层里的一项；idx=-1 表示「全部来源」，
+// note 非空表示该平台不支持当前页的能力（仅列出说明，确认后转到搜索页）。
 type pickerItem struct {
 	id   string
 	name string
 	idx  int
+	note string // "无推荐" / "无榜单" / "仅搜索"
 }
 
 // pickerGeometry 记录浮层选项在屏幕上的位置，供鼠标命中。

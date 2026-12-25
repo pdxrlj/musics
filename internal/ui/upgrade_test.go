@@ -824,8 +824,8 @@ func TestClickPickerRowSelectsSource(t *testing.T) {
 
 	app.openSourcePicker()
 	_ = app.viewContent() // 先渲染一次，浮层才有鼠标命中坐标
-	if app.picker.geom.count != len(app.rankSources) {
-		t.Fatalf("浮层应记录 %d 个选项，实际 %d", len(app.rankSources), app.picker.geom.count)
+	if app.picker.geom.count != len(app.pickerItems()) {
+		t.Fatalf("浮层应记录 %d 个选项，实际 %d", len(app.pickerItems()), app.picker.geom.count)
 	}
 
 	app.handleMouse(clickAt(40, app.picker.geom.top+1))

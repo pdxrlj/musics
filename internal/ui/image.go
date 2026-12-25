@@ -2,14 +2,19 @@ package ui
 
 // 终端高清图像层：把专辑封面按终端能力渲染成「像素级」画面。
 //
-// 普通终端使用 Bubble Tea v2 自带的 View.Images（Kitty / iTerm2），不支持图形
-// 协议的终端退回 24 位色「象限块」（每字符格 2×2 子像素）；没有封面图或关闭封面
-// 时显示按来源生成的字符封面。
+// 普通终端使用 Bubble Tea v2 自带的 View.Images（Kitty / iTerm2 / Sixel），不支持
+// 图形协议的终端退回 24 位色「象限块」（每字符格 2×2 子像素）；没有封面图或关闭
+// 封面时显示按来源生成的字符封面。
 //
 // Windows 上的 WezTerm 经 ConPTY 转发时，iTerm2 内联图在光标隐藏（DECTCEM 关闭）
 // 期间发出的光标定位会被 ConPTY 丢掉，图片会画到错误位置。Bubble Tea v2 渲染器
 // 每帧都会隐藏光标，因此这里为 WezTerm 保留一条专门的 iTerm2 输出通道：由
 // OutputWriter 在每帧文本写完后，显示光标、按绝对坐标发图、再隐藏光标。
+//
+// Windows Terminal（PowerShell 的默认宿主）从 1.22 起支持 Sixel，它只设置
+// WT_SESSION 环境变量、不设置 TERM_PROGRAM。Sixel 的光标保存/恢复与重绘由
+// Bubble Tea v2 的 View.Images 渲染器负责（见 image_render.go 的 overlaySeq），
+// 不再手写发图序列。
 
 import (
 	"bytes"
@@ -30,6 +35,7 @@ const (
 	imgQuadrant imageProtocol = iota // 24 位色象限块（2×2 子像素/字符格），通用兜底
 	imgKitty                         // Kitty 图形协议（kitty / Ghostty）
 	imgIterm                         // iTerm2 内联图协议（WezTerm / iTerm2）
+	imgSixel                         // Sixel 图形协议（Windows Terminal / foot / xterm 等）
 	imgOff                           // 不加载真实封面
 )
 
@@ -39,6 +45,8 @@ func (p imageProtocol) String() string {
 		return "kitty"
 	case imgIterm:
 		return "iterm2"
+	case imgSixel:
+		return "sixel"
 	case imgOff:
 		return "off"
 	default:
@@ -53,6 +61,8 @@ func (p imageProtocol) label() string {
 		return "Kitty 图形协议（高清）"
 	case imgIterm:
 		return "iTerm2 内联图协议（高清）"
+	case imgSixel:
+		return "Sixel 图形协议（高清）"
 	case imgOff:
 		return "关闭（只用字符封面）"
 	default:
@@ -68,6 +78,12 @@ func detectImageProtocol() imageProtocol {
 	// tmux / screen 里没有做 passthrough，图形序列会被吞掉或显示成乱码。
 	if os.Getenv("TMUX") != "" || strings.HasPrefix(term, "screen") {
 		return imgQuadrant
+	}
+	// Windows Terminal（Windows 11 的默认终端宿主）从 1.22 起支持 Sixel，
+	// 它只设置 WT_SESSION，不设置 TERM_PROGRAM。更老的 Windows Terminal 会忽略
+	// Sixel 序列，只能升级终端，或用 --image quadrant 强制退回象限块。
+	if os.Getenv("WT_SESSION") != "" {
+		return imgSixel
 	}
 	switch {
 	case os.Getenv("KITTY_WINDOW_ID") != "",
@@ -89,6 +105,8 @@ func parseImageMode(mode string) imageProtocol {
 		return imgKitty
 	case "iterm", "iterm2", "inline":
 		return imgIterm
+	case "sixel":
+		return imgSixel
 	case "quadrant", "blocks", "halfblock", "halfblocks":
 		return imgQuadrant
 	case "off", "none":
@@ -97,7 +115,7 @@ func parseImageMode(mode string) imageProtocol {
 	return detectImageProtocol()
 }
 
-// SetImageMode 设置封面渲染协议：auto / kitty / iterm2 / quadrant / off。
+// SetImageMode 设置封面渲染协议：auto / kitty / iterm2 / sixel / quadrant / off。
 func (a *App) SetImageMode(mode string) {
 	a.imgProto = parseImageMode(mode)
 	a.artReqs = a.artReqs[:0]
@@ -125,8 +143,8 @@ func (a *App) setOverlaySeq(seq string) {
 }
 
 // ImageOptions 返回需要传给 Bubble Tea 的图像协议选项。
-// Kitty / iTerm2 可执行文件路径显式指定，避免 v2 自动探测在部分终端里
-// 退化成半块字符；其余协议走本包自己的象限块或字符封面，不启用 View.Images。
+// Kitty / iTerm2 / Sixel 显式指定，避免 v2 自动探测在部分终端里退化成半块
+// 字符；其余协议走本包自己的象限块或字符封面，不启用 View.Images。
 func (a *App) ImageOptions() []tea.ProgramOption {
 	if a.coverOff || a.conptyIterm() {
 		return nil
@@ -136,13 +154,15 @@ func (a *App) ImageOptions() []tea.ProgramOption {
 		return []tea.ProgramOption{tea.WithImageProtocol(tea.ImageProtocolKitty)}
 	case imgIterm:
 		return []tea.ProgramOption{tea.WithImageProtocol(tea.ImageProtocolITerm2)}
+	case imgSixel:
+		return []tea.ProgramOption{tea.WithImageProtocol(tea.ImageProtocolSixel)}
 	}
 	return nil
 }
 
-// overlayArt 判断当前协议是否使用「占位 + 帧尾发图」的覆盖式渲染（Kitty / iTerm2 内联图）。
+// overlayArt 判断当前协议是否使用「占位 + 帧尾发图」的覆盖式渲染（Kitty / iTerm2 / Sixel）。
 func (a *App) overlayArt() bool {
-	return a.imgProto == imgKitty || a.imgProto == imgIterm
+	return a.imgProto == imgKitty || a.imgProto == imgIterm || a.imgProto == imgSixel
 }
 
 // ---- 象限块渲染 ----
@@ -655,8 +675,8 @@ func frameEdge(c1, c2 rgb, row, rows int, ch string) string {
 
 // applyArtOverlay 收集整帧里的封面占位哨兵，替换成零宽空串：
 //   - 象限块 / 关闭：只把哨兵抹掉，不产生图像。
-//   - Kitty / iTerm2：按哨兵所在的屏幕坐标登记 tea.Image，交给 Bubble Tea v2
-//     的 View.Images 统一绘制与维护，不再手写终端控制序列。
+//   - Kitty / iTerm2 / Sixel：按哨兵所在的屏幕坐标登记 tea.Image，交给
+//     Bubble Tea v2 的 View.Images 统一绘制与维护，不再手写终端控制序列。
 func (a *App) applyArtOverlay(frame string) string {
 	reqs := a.artReqs
 	a.artReqs = a.artReqs[:0]

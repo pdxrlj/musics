@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/guohuiyuan/music-lib/model"
 
 	"music_demo/internal/media"
@@ -39,6 +40,7 @@ func TestParseImageMode(t *testing.T) {
 		"iterm":    imgIterm,
 		"iterm2":   imgIterm,
 		"inline":   imgIterm,
+		"sixel":    imgSixel,
 		"quadrant": imgQuadrant,
 		"blocks":   imgQuadrant,
 		"off":      imgOff,
@@ -52,8 +54,11 @@ func TestParseImageMode(t *testing.T) {
 	if parseImageMode("auto") == imgOff {
 		t.Fatal("auto 应走自动探测，不应直接关闭")
 	}
-	if (imgKitty).String() != "kitty" || (imgIterm).String() != "iterm2" || (imgOff).String() != "off" || (imgQuadrant).String() != "quadrant" {
+	if (imgKitty).String() != "kitty" || (imgIterm).String() != "iterm2" || (imgSixel).String() != "sixel" || (imgOff).String() != "off" || (imgQuadrant).String() != "quadrant" {
 		t.Fatal("协议名称不符合预期")
+	}
+	if !strings.Contains((imgSixel).label(), "Sixel") {
+		t.Fatalf("Sixel 的帮助面板名称应包含 Sixel，实际 %q", (imgSixel).label())
 	}
 }
 
@@ -61,6 +66,7 @@ func TestParseImageMode(t *testing.T) {
 // 输出通道发图），iTerm2 同样走内联图，Ghostty 走 Kitty。
 func TestDetectImageProtocolWezTerm(t *testing.T) {
 	t.Setenv("TMUX", "")
+	t.Setenv("WT_SESSION", "")
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("KITTY_WINDOW_ID", "")
 	t.Setenv("GHOSTTY_RESOURCES_DIR", "")
@@ -84,6 +90,27 @@ func TestDetectImageProtocolWezTerm(t *testing.T) {
 	t.Setenv("TERM_PROGRAM", "Apple_Terminal")
 	if got := detectImageProtocol(); got != imgQuadrant {
 		t.Fatalf("不支持的终端应退回象限块，实际 %v", got)
+	}
+}
+
+// TestDetectImageProtocolWindowsTerminal 校验 Windows Terminal 走 Sixel：
+// 它只设置 WT_SESSION、不设置 TERM_PROGRAM；tmux/screen 里仍退回象限块。
+func TestDetectImageProtocolWindowsTerminal(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("GHOSTTY_RESOURCES_DIR", "")
+	t.Setenv("TERM_PROGRAM", "")
+	t.Setenv("WEZTERM_EXECUTABLE", "")
+	t.Setenv("WT_SESSION", "{8e6c2d4b-5f1a-4c3e-9d7b-2a1f0e9c8b7a}")
+	if got := detectImageProtocol(); got != imgSixel {
+		t.Fatalf("Windows Terminal 应判定为 Sixel，实际 %v", got)
+	}
+
+	// tmux 没有 passthrough，图形序列会被吞掉，仍应退回象限块。
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,123,0")
+	if got := detectImageProtocol(); got != imgQuadrant {
+		t.Fatalf("tmux 里应退回象限块，实际 %v", got)
 	}
 }
 
@@ -451,9 +478,58 @@ func TestImageOptions(t *testing.T) {
 	if opts := app.ImageOptions(); len(opts) != 1 {
 		t.Fatalf("iTerm2 模式应传 1 个协议选项，实际 %d", len(opts))
 	}
+	app.imgProto = imgSixel
+	if opts := app.ImageOptions(); len(opts) != 1 {
+		t.Fatalf("Sixel 模式应传 1 个协议选项，实际 %d", len(opts))
+	}
 	app.coverOff = true
 	if opts := app.ImageOptions(); opts != nil {
 		t.Fatalf("关闭封面后不应再传协议选项，实际 %d 个", len(opts))
+	}
+}
+
+// TestSixelUsesViewImages 校验 Sixel 与 Kitty / iTerm2 一样走 View.Images：
+// 封面块只留边框和零宽哨兵，整帧后按坐标转换成 tea.Image。
+func TestSixelUsesViewImages(t *testing.T) {
+	app := newTestApp(t)
+	app.imgProto = imgSixel
+	if !app.overlayArt() {
+		t.Fatal("Sixel 应使用覆盖式 View.Images 渲染")
+	}
+	img := gradientImage(120, 120)
+	app.coverImages["k"] = img
+
+	art := app.artBlock("k", "kugou", 24, 8)
+	if len(art) != 8 {
+		t.Fatalf("Sixel 封面块应有 8 行，实际 %d", len(art))
+	}
+	out := app.applyArtOverlay(strings.Join(art, "\n"))
+	if strings.ContainsAny(out, "\x0e\x0f") {
+		t.Fatal("Sixel 帧不应残留哨兵")
+	}
+	if len(app.frameImages) != 1 {
+		t.Fatalf("Sixel 应生成 1 张 View.Image，实际 %d 张", len(app.frameImages))
+	}
+	got := app.frameImages[0]
+	if got.Key != "k" || got.Image != img || got.X != 1 || got.Y != 1 || got.Width != 22 || got.Height != 6 {
+		t.Fatalf("Sixel 图像位置/尺寸/键不正确: %+v", got)
+	}
+	if got.Fit != tea.FitCover {
+		t.Fatalf("Sixel 图像应按封面方式填满框，实际 Fit=%v", got.Fit)
+	}
+	// 真实 View() 里同样会携带 Sixel 图像：用搜索页的预览封面验证整条链路。
+	songs := shotSongs()
+	app.tab = TabSearch
+	app.coverImages[songs[0].Key()] = shotCoverArt(160, 160, 1)
+	app.search.list.Set(songs)
+	if v := app.View(); len(v.Images) != 1 {
+		t.Fatalf("View() 应把 Sixel 图像挂到 View.Images，实际 %d 张", len(v.Images))
+	}
+
+	// Sixel 不走 WezTerm 的 iTerm2 专用输出通道，OutputWriter 保持透传。
+	var buf bytes.Buffer
+	if app.OutputWriter(&buf) != &buf {
+		t.Fatal("Sixel 模式 OutputWriter 应直接返回原 writer")
 	}
 }
 
@@ -609,8 +685,9 @@ func TestPlaylistCardRendersThumb(t *testing.T) {
 		}
 	}
 	joined := strings.Join(card, "\n")
-	if !strings.Contains(joined, "▌") {
-		t.Fatal("选中的歌单卡片应带强调竖条")
+	plain := ansi.Strip(joined)
+	if !strings.HasPrefix(plain, "╭") || !strings.Contains(plain, "╰") || !strings.Contains(plain, "│") {
+		t.Fatalf("歌单卡片应是四周带圆角实线边框的胶囊样式: %q", plain)
 	}
 	if !strings.Contains(joined, "\x1b[") {
 		t.Fatal("有封面图时卡片应包含缩略图真彩序列")

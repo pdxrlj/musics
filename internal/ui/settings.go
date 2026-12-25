@@ -170,24 +170,55 @@ func (a *App) moveSettingsCursor(delta int) {
 	if a.settingsCursor < 0 || a.settingsCursor >= settingsItemCount {
 		a.settingsCursor = 0
 	}
+	// 移动选择即放弃尚未确认的清空操作。
+	a.settingsConfirm = false
 	a.settingsCursor = clampInt(a.settingsCursor+delta, 0, settingsItemCount-1)
 }
 
 // activateSettingsItem 执行当前选中的设置项。
+// 播放模式直接切换；清空缓存第一次只进入确认态，再次激活才真正执行。
 func (a *App) activateSettingsItem() tea.Cmd {
 	switch a.settingsCursor {
 	case settingsItemMode:
+		a.settingsConfirm = false
 		return a.toggleStreaming()
 	case settingsItemClearAudio:
+		if !a.settingsConfirm {
+			a.settingsConfirm = true
+			return nil
+		}
+		a.settingsConfirm = false
 		return a.clearCmd()
 	case settingsItemClearCover:
+		if !a.settingsConfirm {
+			a.settingsConfirm = true
+			return nil
+		}
+		a.settingsConfirm = false
 		return a.clearCoverCacheCmd()
 	}
 	return nil
 }
 
-// handleSettingsKey 处理设置页的方向键选择与快捷操作。
+// handleSettingsKey 处理设置页按键：
+//   - ↑/↓（或 k/j）、g/G 移动选择项，移动即取消确认；
+//   - ←/→ 仅在「播放模式」上切换流式 / 缓存优先；
+//   - enter 激活：模式直接切换，清空缓存需二次确认；
+//   - 确认态下 enter / y 执行清空，esc / n 或任意其它键取消确认；
+//   - c / C 只负责定位到对应清空项并进入确认态，不再立即删除；
+//   - 空格不在这里处理，始终留给全局的播放 / 暂停。
 func (a *App) handleSettingsKey(key string) (bool, tea.Cmd) {
+	if a.settingsConfirm {
+		switch key {
+		case "enter", "y":
+			return true, a.activateSettingsItem()
+		case "esc", "n":
+			a.settingsConfirm = false
+			return true, nil
+		}
+		// 确认态是临时状态：任何其它按键先取消，再按常规逻辑处理。
+		a.settingsConfirm = false
+	}
 	switch key {
 	case "up", "k":
 		a.moveSettingsCursor(-1)
@@ -211,14 +242,17 @@ func (a *App) handleSettingsKey(key string) (bool, tea.Cmd) {
 			return true, a.setStreaming(false)
 		}
 		return true, nil
-	case "enter", " ", "space":
+	case "enter":
 		return true, a.activateSettingsItem()
 	case "c":
+		// 旧版 c 会立即清空音频缓存；现在只选中并进入确认态，仍需 enter 确认。
 		a.settingsCursor = settingsItemClearAudio
-		return true, a.clearCmd()
+		a.settingsConfirm = true
+		return true, nil
 	case "C":
 		a.settingsCursor = settingsItemClearCover
-		return true, a.clearCoverCacheCmd()
+		a.settingsConfirm = true
+		return true, nil
 	case "r":
 		return true, a.loadSettingsStatsCmd()
 	}
@@ -247,46 +281,75 @@ func (a *App) selectedSettingsRow(text string, width int) string {
 	return paint(padRight(text, width), colorSelText, true, colorSelect, true)
 }
 
-// viewSettings 渲染设置页：方向键选择配置项，enter 执行/切换，左右键切换播放模式。
+// settingsHeaderHints 返回设置页标题栏右侧的当前操作提示。
+func (a *App) settingsHeaderHints() string {
+	if a.settingsConfirm {
+		return styleAccent.Render("enter 确认清空") + styleFaint.Render(" · esc 取消") + " "
+	}
+	if a.width < 60 {
+		return styleMuted.Render("↑/↓ 选择") + styleFaint.Render(" · enter 确定") + " "
+	}
+	if a.settingsCursor == settingsItemMode {
+		return styleMuted.Render("↑/↓ 选择") + styleFaint.Render("  ←/→ 切换播放 · enter 切换 · r 刷新") + " "
+	}
+	return styleMuted.Render("↑/↓ 选择") + styleFaint.Render("  enter 清空（需确认） · r 刷新") + " "
+}
+
+// viewSettings 渲染设置页：
+//   - ↑/↓（或 k/j）选择三个设置项，光标所在整行高亮；
+//   - 播放模式用一个选择行展示「● 流式播放 / ○ 缓存优先」，←/→ 或 enter 切换；
+//   - 清空缓存是危险操作：enter 第一次只进入红色确认态，再次 enter / y 才执行，esc / n 取消；
+//   - 空格不再触发设置项，始终是全局的播放 / 暂停。
 func (a *App) viewSettings(w, h int) string {
 	lines := make([]string, 0, h)
-	right := styleMuted.Render("↑/↓ 选择") + styleFaint.Render("  enter 执行 · r 刷新") + " "
-	lines = append(lines, a.viewPageHeader("设置", "播放器与缓存管理", right, w))
+	lines = append(lines, a.viewPageHeader("设置", "播放器与缓存管理", a.settingsHeaderHints(), w))
 	remaining := h - 1
 	if remaining < 2 {
 		return strings.Join(lines, "\n")
 	}
 	innerW := maxInt(w-2, 1)
 	labelW := textWidth("播放模式")
+	valueW := maxInt(innerW-labelW-3, 6)
 
-	streamText := "流式播放（边下边播）"
-	cacheText := "缓存优先（完整下载后播放）"
-	streamMark, cacheMark := "○ ", "● "
+	// —— 播放 ——
+	streamText, cacheText := "流式播放", "缓存优先"
+	streamMark, cacheMark := "○ ", "○ "
 	if a.streaming {
-		streamMark, cacheMark = "● ", "○ "
+		streamMark = "● "
+	} else {
+		cacheMark = "● "
 	}
-	playHint := "   ←/→ 或 enter 切换"
-	row1Plain := " " + padRight("播放模式", labelW) + "  " + streamMark + streamText
-	row2Plain := " " + spaces(labelW+2) + cacheMark + cacheText + playHint
+	modeText := streamMark + streamText + "    " + cacheMark + cacheText
+	modePlain := " " + padRight("播放模式", labelW) + "  " + modeText
+	modeHint := "   ←/→ 或 enter 切换"
+	showModeHint := textWidth(modePlain+modeHint) <= innerW
 	playRows := make([]string, 0, 3)
-	if a.settingsCursor == settingsItemMode && a.streaming {
-		playRows = append(playRows, a.selectedSettingsRow(row1Plain, innerW))
+	if a.settingsCursor == settingsItemMode {
+		plain := modePlain
+		if showModeHint {
+			plain += modeHint
+		}
+		playRows = append(playRows, a.selectedSettingsRow(plain, innerW))
 	} else {
-		style := styleMuted
+		streamStyle, cacheStyle := styleMuted, styleMuted
 		if a.streaming {
-			style = styleText
+			streamStyle = styleAccent
+		} else {
+			cacheStyle = styleAccent
 		}
-		playRows = append(playRows, " "+styleColHead.Render(padRight("播放模式", labelW))+"  "+style.Render(streamMark+streamText))
-	}
-	if a.settingsCursor == settingsItemMode && !a.streaming {
-		playRows = append(playRows, a.selectedSettingsRow(row2Plain, innerW))
-	} else {
-		style := styleMuted
-		if !a.streaming {
-			style = styleText
+		row := " " + styleColHead.Render(padRight("播放模式", labelW)) + "  " +
+			streamStyle.Render(streamMark+streamText) + "    " + cacheStyle.Render(cacheMark+cacheText)
+		if showModeHint {
+			row += styleFaint.Render(modeHint)
 		}
-		playRows = append(playRows, " "+spaces(labelW+2)+style.Render(cacheMark+cacheText)+styleFaint.Render(playHint))
+		playRows = append(playRows, row)
 	}
+	desc := "边下边播，同时写入缓存"
+	if !a.streaming {
+		desc = "完整下载后播放，缓存优先"
+	}
+	playRows = append(playRows, " "+styleColHead.Render(padRight("当前方式", labelW))+"  "+
+		styleText.Render(truncate(desc, valueW)))
 	volume := "—"
 	if a.player != nil {
 		volume = strconv.Itoa(int(a.player.Volume()*100+0.5)) + "%"
@@ -294,22 +357,35 @@ func (a *App) viewSettings(w, h int) string {
 	playRows = append(playRows, " "+styleColHead.Render(padRight("音量", labelW))+"  "+
 		styleText.Render(volume)+styleFaint.Render("   可用 - / = 调节"))
 
+	// 清空缓存的确认行：红底白字，提示必须再确认一次。
+	confirmRow := func(action string, files int, size string) string {
+		text := " enter 再次确认" + action + " · esc 取消"
+		if extra := fmt.Sprintf("（%d 个文件 · %s）", files, size); textWidth(text+extra) <= innerW {
+			text += extra
+		}
+		return paint(padRight(truncate(text, innerW), innerW), colorOnAccent, true, colorRed, true)
+	}
+	actionRow := func(cursor int, label, detail, action string, files int, size string) string {
+		if a.settingsCursor != cursor {
+			return " " + styleMuted.Render(label) + styleFaint.Render("   "+detail)
+		}
+		if a.settingsConfirm {
+			return confirmRow(action, files, size)
+		}
+		return a.selectedSettingsRow("▌ "+label+"   enter 查看确认", innerW)
+	}
+
 	audio := a.cacheStats
 	audioDir := audio.Dir
 	if audioDir == "" {
 		audioDir = "（尚未加载）"
 	}
 	audioRight := fmt.Sprintf("%d 个 · %s", audio.Files, formatSize(audio.Bytes))
-	audioAction := "清空音频缓存（不影响播放历史与收藏）"
-	audioActionRow := " " + styleFaint.Render(audioAction+"   c / enter")
-	if a.settingsCursor == settingsItemClearAudio {
-		audioActionRow = a.selectedSettingsRow("▌ "+audioAction+"   enter 执行", innerW)
-	}
 	audioRows := []string{
-		" " + styleColHead.Render(padRight("缓存目录", labelW)) + "  " + styleText.Render(truncate(audioDir, maxInt(w-18, 10))),
+		" " + styleColHead.Render(padRight("缓存目录", labelW)) + "  " + styleText.Render(truncate(audioDir, valueW)),
 		" " + styleColHead.Render(padRight("占用", labelW)) + "  " + styleMuted.Render(
-			fmt.Sprintf("%d 个文件 · %s · 最多保留 %d 首", audio.Files, formatSize(audio.Bytes), audio.MaxKeep)),
-		audioActionRow,
+			truncate(fmt.Sprintf("%d 个文件 · %s · 最多保留 %d 首", audio.Files, formatSize(audio.Bytes), audio.MaxKeep), valueW)),
+		actionRow(settingsItemClearAudio, "清空音频缓存", "不影响播放历史与收藏", "清空音频缓存", audio.Files, formatSize(audio.Bytes)),
 	}
 
 	cover := a.coverStats
@@ -318,16 +394,11 @@ func (a *App) viewSettings(w, h int) string {
 		coverDir = "（未启用）"
 	}
 	coverRight := fmt.Sprintf("%d 个 · %s", cover.Files, formatSize(cover.Bytes))
-	coverAction := "清空封面缓存（下次显示封面会重新下载）"
-	coverActionRow := " " + styleFaint.Render(coverAction+"   C / enter")
-	if a.settingsCursor == settingsItemClearCover {
-		coverActionRow = a.selectedSettingsRow("▌ "+coverAction+"   enter 执行", innerW)
-	}
 	coverRows := []string{
-		" " + styleColHead.Render(padRight("缓存目录", labelW)) + "  " + styleText.Render(truncate(coverDir, maxInt(w-18, 10))),
+		" " + styleColHead.Render(padRight("缓存目录", labelW)) + "  " + styleText.Render(truncate(coverDir, valueW)),
 		" " + styleColHead.Render(padRight("占用", labelW)) + "  " + styleMuted.Render(
-			fmt.Sprintf("%d 个文件 · %s", cover.Files, formatSize(cover.Bytes))),
-		coverActionRow,
+			truncate(fmt.Sprintf("%d 个文件 · %s", cover.Files, formatSize(cover.Bytes)), valueW)),
+		actionRow(settingsItemClearCover, "清空封面缓存", "下次显示时重新下载", "清空封面缓存", cover.Files, formatSize(cover.Bytes)),
 	}
 
 	addPanel := func(title, right string, rows []string, desired int, focused bool) {

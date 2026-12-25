@@ -65,6 +65,9 @@ func (a *App) handleWheel(button tea.MouseButton) (tea.Model, tea.Cmd) {
 		if a.picker.open {
 			return a, a.handlePickerKey("k")
 		}
+		if a.accounts.open {
+			return a, a.handleAccountsKey("k")
+		}
 		if a.now.open {
 			return a, a.handleNowKey("k")
 		}
@@ -75,6 +78,9 @@ func (a *App) handleWheel(button tea.MouseButton) (tea.Model, tea.Cmd) {
 		}
 		if a.picker.open {
 			return a, a.handlePickerKey("j")
+		}
+		if a.accounts.open {
+			return a, a.handleAccountsKey("j")
 		}
 		if a.now.open {
 			return a, a.handleNowKey("j")
@@ -87,6 +93,9 @@ func (a *App) handleWheel(button tea.MouseButton) (tea.Model, tea.Cmd) {
 // handleClick 处理左键点击。
 func (a *App) handleClick(x, y int) (tea.Model, tea.Cmd) {
 	a.navFocus = false
+	if a.accounts.open {
+		return a, nil
+	}
 
 	// 来源浮层在最上层：点选项直接确认，点别处关闭。
 	if a.picker.open {
@@ -96,6 +105,10 @@ func (a *App) handleClick(x, y int) (tea.Model, tea.Cmd) {
 		}
 		a.picker.open = false
 		return a, nil
+	}
+	// 侧栏 / 顶栏的账号入口：点击直接打开扫码登录浮层。
+	if a.accountHitOK && a.accountHit.hit(x, y) {
+		return a, a.openAccounts()
 	}
 
 	bodyH := a.bodyHeight()

@@ -71,42 +71,50 @@ type App struct {
 	picker   sourcePicker
 	now      nowPane
 
-	favorites     map[string]bool
-	lyricsCache   map[string]string
-	coverImages   map[string]image.Image // 已解码的专辑封面
-	coverLines    map[string][]string    // 渲染好的封面字符画，键含尺寸
-	coverTried    map[string]bool        // 正在请求中的封面键，避免重复请求
-	coverFailAt   map[string]time.Time   // 封面下载失败的时间，过一阵子再重试
-	coverURLs     map[string]string      // 封面键到地址的映射，屏幕上的封面缺图时按它补拉
-	coverUse      map[string]int64       // 封面最近一次被使用（显示或写入）的顺序，用于淘汰
-	coverClock    int64
-	visibleCovers []coverWant // 本帧屏幕上正在显示的封面槽位，tick 时补拉缺图
-	coverDir      string      // 封面磁盘缓存目录
-	coverOff      bool        // 关掉真实封面，只用按来源生成的字符封面
-	needRankHint  bool
-	mouse         mouseState
-	anim          int
-	nowBar        barHit // 播放页进度条的屏幕位置，每帧重新登记
-	bottomBar     barHit // 底部播放条进度行的屏幕位置
-	discoverGeom  discoverGeom
-	rankGeom      rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
-	artReqs       []artRequest
-	frameImages   []tea.Image       // 本帧要叠加的高清封面，由 View() 交给 Bubble Tea v2 绘制
-	imgProto      imageProtocol     // 终端封面图渲染协议
-	overlaySeq    string            // WezTerm/ConPTY 专用：每帧写完后追加的 iTerm2 发图序列
-	overlayMu     sync.Mutex        // 保护 overlaySeq（渲染 goroutine 与输出 writer 共享）
-	itermB64      map[string]string // iTerm2 发图 base64 缓存，按 key+尺寸
-	drag          *dragState        // 正在拖动进度条时的会话状态
-	tabStack      []Tab             // 标签页来路，供 esc 回退
-	navFocus      bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
-	coverSongKey  string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
-	timeNow       func() time.Time  // 可注入的时钟，测试用；为 nil 时用 time.Now
-	repeatKey     string            // 上一次被处理的列表移动键
-	repeatLast    time.Time         // 上一次同键按键事件的时间（含被丢弃的连发）
-	wheelKey      string            // 上一次被处理的滚轮方向
-	wheelLast     time.Time         // 上一次同方向滚轮事件的时间
-	wheelAccept   time.Time         // 上一次被接受的滚轮事件的时间
-	escAt         time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
+	favorites      map[string]bool
+	lyricsCache    map[string]string
+	coverImages    map[string]image.Image // 已解码的专辑封面
+	coverLines     map[string][]string    // 渲染好的封面字符画，键含尺寸
+	coverTried     map[string]bool        // 正在请求中的封面键，避免重复请求
+	coverFailAt    map[string]time.Time   // 封面下载失败的时间，过一阵子再重试
+	coverURLs      map[string]string      // 封面键到地址的映射，屏幕上的封面缺图时按它补拉
+	coverUse       map[string]int64       // 封面最近一次被使用（显示或写入）的顺序，用于淘汰
+	coverClock     int64
+	visibleCovers  []coverWant // 本帧屏幕上正在显示的封面槽位，tick 时补拉缺图
+	coverDir       string      // 封面磁盘缓存目录
+	coverOff       bool        // 关掉真实封面，只用按来源生成的字符封面
+	needRankHint   bool
+	mouse          mouseState
+	anim           int
+	nowBar         barHit // 播放页进度条的屏幕位置，每帧重新登记
+	bottomBar      barHit // 底部播放条进度行的屏幕位置
+	discoverGeom   discoverGeom
+	rankGeom       rankGeom // 排行页来源胶囊与榜单目录的鼠标命中区
+	artReqs        []artRequest
+	frameImages    []tea.Image       // 本帧要叠加的高清封面，由 View() 交给 Bubble Tea v2 绘制
+	imgProto       imageProtocol     // 终端封面图渲染协议
+	overlaySeq     string            // WezTerm/ConPTY 专用：每帧写完后追加的 iTerm2 发图序列
+	overlayMu      sync.Mutex        // 保护 overlaySeq（渲染 goroutine 与输出 writer 共享）
+	itermB64       map[string]string // iTerm2 发图 base64 缓存，按 key+尺寸
+	plFilterInput  textinput.Model   // 推荐页歌单栏的过滤输入框
+	plFilterFocus  bool              // 歌单过滤输入框是否聚焦
+	playlistFavs   []model.Playlist  // 收藏并置顶的歌单（最近收藏在前）
+	playlistFavSet map[string]bool   // 收藏歌单键集合（store.PlaylistKey）
+	accounts       accountPane       // 扫码登录浮层（u 打开）
+	accountCookies map[string]string // 各平台登录 Cookie（键为来源 ID，值持久化在 settings）
+	accountHit     tabSpan           // 侧栏 / 顶栏「账号」按钮的点击区
+	accountHitOK   bool              // 本帧是否画出了账号按钮
+	drag           *dragState        // 正在拖动进度条时的会话状态
+	tabStack       []Tab             // 标签页来路，供 esc 回退
+	navFocus       bool              // 键盘焦点在左侧导航栏：j/k 切换页面，右/enter/esc 回到内容区
+	coverSongKey   string            // 最近一次为「正在播放」请求过封面的歌曲键，切歌时更新
+	timeNow        func() time.Time  // 可注入的时钟，测试用；为 nil 时用 time.Now
+	repeatKey      string            // 上一次被处理的列表移动键
+	repeatLast     time.Time         // 上一次同键按键事件的时间（含被丢弃的连发）
+	wheelKey       string            // 上一次被处理的滚轮方向
+	wheelLast      time.Time         // 上一次同方向滚轮事件的时间
+	wheelAccept    time.Time         // 上一次被接受的滚轮事件的时间
+	escAt          time.Time         // 上一次在根层按 esc 的时间，用于二次确认退出
 
 	noticeText string
 	noticeAt   time.Time
@@ -114,10 +122,11 @@ type App struct {
 	lastSwap   string
 	finishedKy string
 
-	streaming      bool // true=流式播放（边下边播），false=完整下载缓存后播放
-	settingsCursor int  // 设置页当前选中的配置项
-	cacheStats     media.CacheStats
-	coverStats     dirStats
+	streaming       bool // true=流式播放（边下边播），false=完整下载缓存后播放
+	settingsCursor  int  // 设置页当前选中的配置项
+	settingsConfirm bool // 设置页清空缓存等待二次确认
+	cacheStats      media.CacheStats
+	coverStats      dirStats
 
 	// status 是渲染前抓取的播放状态快照，一帧内只取一次。
 	status media.Status
@@ -187,7 +196,18 @@ func New(cat *catalog.Catalog, st *store.Store, player *media.Player) *App {
 		streaming:       streaming,
 		imgProto:        detectImageProtocol(),
 	}
+	app.initPlaylistFilter()
 	app.refreshInputTheme()
+	app.initAccounts()
+	if st != nil {
+		if favs, err := st.PlaylistFavorites(); err == nil {
+			app.playlistFavs = favs
+			app.playlistFavSet = make(map[string]bool, len(favs))
+			for _, pl := range favs {
+				app.playlistFavSet[store.PlaylistKey(pl)] = true
+			}
+		}
+	}
 	return app
 }
 
@@ -196,7 +216,7 @@ func (a *App) refreshInputTheme() {
 	text := lipgloss.NewStyle().Foreground(colorText)
 	placeholder := lipgloss.NewStyle().Foreground(colorFaint)
 	prompt := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
-	a.search.input.SetStyles(textinput.Styles{
+	styles := textinput.Styles{
 		Focused: textinput.StyleState{
 			Text:        text,
 			Placeholder: placeholder,
@@ -214,7 +234,9 @@ func (a *App) refreshInputTheme() {
 			Shape: tea.CursorBlock,
 			Blink: true,
 		},
-	})
+	}
+	a.search.input.SetStyles(styles)
+	a.plFilterInput.SetStyles(styles)
 }
 
 // Init 载入本地数据并启动定时刷新。
@@ -265,6 +287,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.tab == TabSearch && a.search.focus {
 			var cmd tea.Cmd
 			a.search.input, cmd = a.search.input.Update(msg)
+			return a, cmd
+		}
+		if a.tab == TabDiscover && a.plFilterFocus {
+			old := a.plFilterInput.Value()
+			var cmd tea.Cmd
+			a.plFilterInput, cmd = a.plFilterInput.Update(msg)
+			if a.plFilterInput.Value() != old {
+				a.applyPlaylistFilter()
+			}
 			return a, cmd
 		}
 		return a, nil
@@ -320,6 +351,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.cacheStats = msg.audio
 		a.coverStats = msg.covers
 		return a, nil
+	case loginQRMsg:
+		return a, a.onLoginQR(msg)
+	case loginResultMsg:
+		return a, a.onLoginResult(msg)
+	case loginPollMsg:
+		return a, a.onLoginPoll(msg)
 	case coverCacheClearedMsg:
 		a.resetCoverCache()
 		a.setNotice("已清空封面缓存")
@@ -457,11 +494,14 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return a, tea.Quit
 	}
-	if a.tab != TabSettings && a.isListRepeatDropped(key) {
+	if a.tab != TabSettings && !a.plFilterFocus && a.isListRepeatDropped(key) {
 		return a, nil
 	}
 	if a.picker.open {
 		return a, a.handlePickerKey(key)
+	}
+	if a.accounts.open {
+		return a, a.handleAccountsKey(key)
 	}
 	if a.now.open {
 		return a, a.handleNowKey(key)
@@ -491,6 +531,9 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if a.tab == TabSearch && a.search.focus {
 		return a.handleSearchInput(key, msg)
 	}
+	if a.tab == TabDiscover && a.plFilterFocus {
+		return a.handlePlaylistFilterKey(key, msg)
+	}
 	if a.navFocus {
 		if handled, cmd := a.handleNavFocusKey(key); handled {
 			return a, cmd
@@ -512,6 +555,8 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, a.openDetailCmd()
 	case "v":
 		return a, a.openNowPlaying()
+	case "u":
+		return a, a.openAccounts()
 	case "e":
 		if a.lastErr == "" {
 			a.setNotice("当前没有播放错误记录")
@@ -525,6 +570,9 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		return a, a.handleEscape()
 	case "/":
+		if a.tab == TabDiscover && a.discover.focus == 1 {
+			return a, a.openPlaylistFilter()
+		}
 		cmd := a.switchTab(TabSearch)
 		a.search.focus = true
 		a.search.suggestBrowsing = false
@@ -565,6 +613,9 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "=", "+":
 		a.changeVolume(0.05)
 	case "f":
+		if a.tab == TabDiscover && a.discover.focus == 1 {
+			return a, a.togglePlaylistFavoriteCmd()
+		}
 		return a, a.toggleFavoriteCmd()
 	case "a":
 		return a, a.appendQueueCmd()
@@ -705,6 +756,11 @@ func (a *App) handleSearchInput(key string, msg tea.KeyPressMsg) (tea.Model, tea
 
 // switchTab 切换标签页，并记下来路供 esc 回退。
 func (a *App) switchTab(t Tab) tea.Cmd {
+	a.settingsConfirm = false
+	if a.plFilterFocus && t != TabDiscover {
+		a.plFilterFocus = false
+		a.plFilterInput.Blur()
+	}
 	if t == a.tab {
 		return a.ensureTabLoaded()
 	}
@@ -726,6 +782,7 @@ func (a *App) goBackTab() (tea.Cmd, bool) {
 			continue
 		}
 		a.tab = last
+		a.settingsConfirm = false
 		a.escAt = time.Time{}
 		return a.ensureTabLoaded(), true
 	}
@@ -1277,18 +1334,39 @@ func (a *App) reloadCmd() tea.Cmd {
 // ---- 来源选择 ----
 
 // pickerItems 返回当前页面可选的来源，搜索页第一项是「全部来源」（idx=-1）。
+// 推荐 / 排行页会把不支持该页能力的平台列在后面并标注说明，用户确认后转到搜索页使用。
 func (a *App) pickerItems() []pickerItem {
 	if a.tab == TabRank {
-		items := make([]pickerItem, 0, len(a.rankSources))
+		items := make([]pickerItem, 0, len(a.sources))
 		for i, src := range a.rankSources {
 			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
+		}
+		for _, src := range a.sources {
+			if src.HasRanking() {
+				continue
+			}
+			note := "无榜单"
+			if !src.HasDiscover() {
+				note = "仅搜索"
+			}
+			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: -1, note: note})
 		}
 		return items
 	}
 	if a.tab == TabDiscover {
-		items := make([]pickerItem, 0, len(a.discoverSources))
+		items := make([]pickerItem, 0, len(a.sources))
 		for i, src := range a.discoverSources {
 			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
+		}
+		for _, src := range a.sources {
+			if src.HasDiscover() {
+				continue
+			}
+			note := "无推荐"
+			if !src.HasRanking() {
+				note = "仅搜索"
+			}
+			items = append(items, pickerItem{id: src.ID, name: src.Name, idx: -1, note: note})
 		}
 		return items
 	}
@@ -1298,6 +1376,16 @@ func (a *App) pickerItems() []pickerItem {
 		items = append(items, pickerItem{id: src.ID, name: src.Name, idx: i})
 	}
 	return items
+}
+
+// sourceIndexByID 返回来源在 a.sources 里的下标，找不到返回 -1。
+func (a *App) sourceIndexByID(id string) int {
+	for i, src := range a.sources {
+		if src.ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // pickerCursor 返回当前生效来源在选项里的下标。
@@ -1330,14 +1418,6 @@ func (a *App) openSourcePicker() {
 	items := a.pickerItems()
 	if len(items) == 0 {
 		a.setNotice("当前没有可用的音乐源")
-		return
-	}
-	if a.tab == TabRank && len(items) == 1 {
-		a.setNotice("只有 " + items[0].name + " 支持排行榜")
-		return
-	}
-	if a.tab == TabDiscover && len(items) == 0 {
-		a.setNotice("当前没有支持推荐歌单的音乐源")
 		return
 	}
 	a.picker.open = true
@@ -1384,6 +1464,33 @@ func (a *App) applySourcePick(i int) tea.Cmd {
 	a.picker.open = false
 	item := items[i]
 
+	// 推荐 / 排行页里标注了「无推荐 / 无榜单 / 仅搜索」的平台：转到搜索页并选中它。
+	if a.tab != TabSearch && (a.tab == TabDiscover || a.tab == TabRank) && item.note != "" {
+		idx := a.sourceIndexByID(item.id)
+		if idx < 0 {
+			return nil
+		}
+		reason := "没有推荐歌单"
+		if a.tab == TabRank {
+			reason = "没有排行榜"
+		}
+		a.search.sourceIdx = idx
+		a.search.hotTried = false
+		a.search.hotWords = nil
+		a.search.hotLabel = ""
+		a.search.focus = true
+		a.search.suggestBrowsing = false
+		navCmd := a.switchTab(TabSearch)
+		a.setNotice(item.name + reason + "，已切到搜索页并选择该来源")
+		focusCmd := a.search.input.Focus()
+		var cmds []tea.Cmd
+		cmds = append(cmds, navCmd, focusCmd)
+		if strings.TrimSpace(a.search.input.Value()) != "" {
+			cmds = append(cmds, a.runSearchCmd())
+		}
+		return tea.Batch(cmds...)
+	}
+
 	if a.tab == TabDiscover {
 		if item.idx == a.discover.srcIdx {
 			a.setNotice("推荐来源仍是「" + item.name + "」")
@@ -1393,6 +1500,7 @@ func (a *App) applySourcePick(i int) tea.Cmd {
 			srcIdx:      clampInt(item.idx, 0, maxInt(len(a.discoverSources)-1, 0)),
 			catsLoading: true,
 		}
+		a.clearPlaylistFilter()
 		a.setNotice("推荐来源: " + item.name)
 		return a.loadDiscoverCatsCmd()
 	}
@@ -1412,10 +1520,18 @@ func (a *App) applySourcePick(i int) tea.Cmd {
 		return a.loadRankCmd()
 	}
 
-	a.search.sourceIdx = item.idx
 	label := "全部来源"
 	if item.idx >= 0 {
 		label = item.name
+	}
+	return a.applySearchSource(item.idx, label)
+}
+
+// applySearchSource 在搜索页切换来源：记录选中项、重新拉取该平台热词，并刷新已有搜索。
+func (a *App) applySearchSource(idx int, label string) tea.Cmd {
+	a.search.sourceIdx = idx
+	if label == "" {
+		label = "全部来源"
 	}
 	a.setNotice("搜索来源: " + label)
 	// 换源后重新拉取该平台的热门推荐词。

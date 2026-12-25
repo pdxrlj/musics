@@ -19,6 +19,10 @@ func newTestApp(t *testing.T) *App {
 	t.Setenv("TERM_PROGRAM", "")
 	t.Setenv("WEZTERM_EXECUTABLE", "")
 	t.Setenv("MUX", "")
+	t.Setenv("WT_SESSION", "")
+	t.Setenv("TMUX", "")
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("GHOSTTY_RESOURCES_DIR", "")
 
 	db, err := store.Open(filepath.Join(t.TempDir(), "ui.db"))
 	if err != nil {

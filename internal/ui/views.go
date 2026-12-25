@@ -39,6 +39,7 @@ func (a *App) viewContent() string {
 	a.bottomBar = barHit{}
 	a.discoverGeom = discoverGeom{}
 	a.rankGeom = rankGeom{}
+	a.accountHitOK = false
 	a.artReqs = a.artReqs[:0]
 	a.visibleCovers = a.visibleCovers[:0]
 
@@ -180,7 +181,17 @@ func joinColumns(left []string, leftW int, right []string) []string {
 // 或大小参差的图标，去掉后各平台显示一致、对齐也更稳。
 func (a *App) viewSidebar(w, h int) []string {
 	lines := make([]string, 0, h)
-	lines = append(lines, padStyled(" "+gradientText("MUSIC TUI", rgbViolet, rgbPink), w))
+	// 品牌行右侧放一枚很轻的登录提示（整块仍可点击），不再在导航下面占一整行按钮。
+	brand := " " + gradientText("MUSIC TUI", rgbViolet, rgbPink)
+	accountHint := styleFaint.Render("u 登录")
+	if gap := w - styledWidth(brand) - styledWidth(accountHint); gap > 0 {
+		start := styledWidth(brand) + gap
+		lines = append(lines, brand+spaces(gap)+accountHint)
+		a.accountHit = tabSpan{x0: start, x1: start + styledWidth(accountHint) - 1, y0: 0, y1: 0}
+		a.accountHitOK = true
+	} else {
+		lines = append(lines, padStyled(brand, w))
+	}
 	lines = append(lines, padStyled(" "+styleFaint.Render("terminal player"), w))
 	lines = append(lines, padStyled("", w))
 	if a.navFocus {
@@ -266,7 +277,13 @@ func (a *App) sidebarBottom(w int) []string {
 
 // compactNav 生成窄屏下的单行导航，并返回各标签的命中区间。
 func (a *App) compactNav() (string, []tabSpan) {
-	left := " " + gradientText("MUSIC TUI", rgbViolet, rgbPink) + "  "
+	left := " " + gradientText("MUSIC TUI", rgbViolet, rgbPink) + " "
+	// 窄屏也把淡色的登录提示紧跟在品牌后面；命中区只覆盖这几个字。
+	accountHint := styleFaint.Render("u 登录")
+	hintStart := styledWidth(left) + 1
+	left += " " + accountHint + " "
+	a.accountHit = tabSpan{x0: hintStart, x1: hintStart + styledWidth(accountHint) - 1, y0: 0, y1: 0}
+	a.accountHitOK = true
 	spans := make([]tabSpan, 0, len(tabTitles))
 	for i, title := range tabTitles {
 		label := fmt.Sprintf("%d %s", i+1, title)
@@ -279,9 +296,10 @@ func (a *App) compactNav() (string, []tabSpan) {
 		spans = append(spans, tabSpan{x0: start, x1: start + styledWidth(styled) - 1, y0: 0, y1: 0, tab: Tab(i)})
 	}
 	if gap := a.width - styledWidth(left); gap > 0 {
-		right := styleFaint.Render("? 帮助 ")
-		if styledWidth(right) <= gap {
-			left += spaces(gap-styledWidth(right)) + right
+		// 最右侧仍保留帮助入口。
+		help := styleFaint.Render("? 帮助")
+		if hw := styledWidth(help); gap >= hw {
+			left += spaces(gap-hw) + help
 		}
 	}
 	return padStyled(left, a.width), spans
@@ -294,6 +312,8 @@ func (a *App) viewMain(w, h int) string {
 	switch {
 	case a.picker.open:
 		content = a.viewSourcePicker(w, h)
+	case a.accounts.open:
+		content = a.viewAccounts(w, h)
 	case a.now.open:
 		content = a.viewNowPlaying(w, h)
 	case a.detail.open:
@@ -564,17 +584,19 @@ func (a *App) searchSourceInfo() (sourceID, name, hint string) {
 	return
 }
 
-// viewSourcePicker 渲染来源选择浮层：居中圆角框，j/k 选择、enter 确认、esc 取消。
+// viewSourcePicker 渲染来源选择浮层：居中圆角框，↑/↓ 或 j/k 选择、enter 确认、esc 取消。
+// 选项多于可见行时以当前项为中心滚动，并在底部显示「当前位置/总数」。
 func (a *App) viewSourcePicker(w, h int) string {
 	items := a.pickerItems()
 	if len(items) == 0 {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, styleMuted.Render("当前没有可选的音乐源"))
 	}
+	cursor := clampInt(a.picker.cursor, 0, len(items)-1)
 	cur := ""
-	if a.picker.cursor >= 0 && a.picker.cursor < len(items) {
-		cur = items[a.picker.cursor].name
+	if cursor >= 0 && cursor < len(items) {
+		cur = items[cursor].name
 	}
-	boxW := clampInt(w*40/100, 28, 40)
+	boxW := clampInt(w*42/100, 32, 48)
 	if boxW > w-4 {
 		boxW = maxInt(w-4, 14)
 	}
@@ -585,18 +607,27 @@ func (a *App) viewSourcePicker(w, h int) string {
 	maxRows := maxInt(h-9, 3)
 	start := 0
 	if len(items) > maxRows {
-		start = clampInt(a.picker.cursor-maxRows+1, 0, len(items)-maxRows)
+		// 居中式滚动：当前项尽量落在可见区中间，让上下还有多少项一眼可见。
+		start = clampInt(cursor-maxRows/2, 0, len(items)-maxRows)
 	}
 	end := minInt(start+maxRows, len(items))
 	for i := start; i < end; i++ {
-		label := truncate(items[i].name, contentW-4)
-		if i == a.picker.cursor {
+		label := items[i].name
+		if note := items[i].note; note != "" {
+			suffix := " · " + note
+			label = truncate(label, maxInt(contentW-4-textWidth(suffix), 4)) + suffix
+		}
+		label = truncate(label, contentW-4)
+		if i == cursor {
 			lines = append(lines, styleSelected.Render(" "+padRight("› "+label, contentW-2)+" "))
+		} else if items[i].note != "" {
+			lines = append(lines, styleMuted.Render("  "+label))
 		} else {
 			lines = append(lines, styleText.Render("  "+label))
 		}
 	}
-	lines = append(lines, "", styleFaint.Render(truncate("j/k 选择 · enter 确认 · esc 取消", contentW)))
+	hint := fmt.Sprintf("%d/%d · enter 确认 · esc取消", cursor+1, len(items))
+	lines = append(lines, "", styleFaint.Render(truncate(hint, contentW)))
 
 	// 浮层在整屏里的位置：Place 垂直居中，内部首项之前有边框 1 + 内边距 1 + 标题 2 行。
 	boxH := len(lines) + 4
@@ -960,7 +991,12 @@ func (a *App) viewStatusBar() string {
 	if a.width < 60 {
 		quit = " q退出 "
 	}
-	if a.now.open || a.detail.open || a.showHelp || a.showError || a.picker.open {
+	if a.accounts.open {
+		quit = " q 关闭 "
+		if a.width < 60 {
+			quit = " q关闭 "
+		}
+	} else if a.now.open || a.detail.open || a.showHelp || a.showError || a.picker.open {
 		quit = " q 返回 "
 		if a.width < 60 {
 			quit = " q返回 "
@@ -998,6 +1034,24 @@ func (a *App) viewStatusBar() string {
 
 // statusHint 根据终端宽度与当前页面给出底部快捷键提示。
 func (a *App) statusHint() string {
+	if a.accounts.open {
+		if a.accounts.sourceID != "" {
+			if a.width < 60 {
+				return keyHints("enter", "重试", "esc", "返回")
+			}
+			return keyHints("enter", "重新生成", "esc", "取消并返回", "q", "关闭")
+		}
+		if a.width < 60 {
+			return keyHints("j/k", "选择", "enter", "登录", "esc", "关闭")
+		}
+		return keyHints("↑/↓", "选择平台", "enter", "扫码登录", "x", "退出登录", "esc", "关闭")
+	}
+	if a.plFilterFocus {
+		if a.width < 60 {
+			return keyHints("↑/↓", "选歌单", "enter", "看歌曲", "esc", "清空")
+		}
+		return keyHints("输入", "过滤歌单", "↑/↓", "选歌单", "enter", "看歌曲", "esc", "清空/退出")
+	}
 	if a.navFocus {
 		return keyHints("j/k", "切换页面", "右/enter", "进入内容", "esc", "退出侧栏")
 	}
@@ -1034,6 +1088,16 @@ func (a *App) statusHint() string {
 		return keyHints("? / esc", "关闭帮助")
 	}
 	if a.tab == TabDiscover {
+		if a.discover.focus == 1 {
+			switch {
+			case a.width < 60:
+				return keyHints("j/k", "选择", "/", "过滤", "f", "置顶", "s", "换源")
+			case a.width < 96:
+				return keyHints("j/k", "选歌单", "/", "过滤歌单", "f", "收藏置顶", "enter", "看歌曲", "s", "换源")
+			default:
+				return keyHints("j/k", "选歌单", "/", "过滤", "f", "收藏置顶", "enter", "看歌曲", "s", "换源", "u", "账号")
+			}
+		}
 		switch {
 		case a.width < 60:
 			return keyHints("j/k", "选择", "右", "下一栏", "s", "换源", "?", "帮助")
@@ -1054,10 +1118,19 @@ func (a *App) statusHint() string {
 		}
 	}
 	if a.tab == TabSettings {
-		if a.width < 60 {
-			return keyHints("↑/↓", "选择", "enter", "执行")
+		if a.settingsConfirm {
+			if a.width < 60 {
+				return keyHints("enter", "确认清空", "esc", "取消")
+			}
+			return keyHints("enter", "确认清空", "esc", "取消", "r", "刷新")
 		}
-		return keyHints("↑/↓", "选择项目", "enter/←→", "执行或切换", "c/C", "清缓存", "r", "刷新")
+		if a.width < 60 {
+			return keyHints("↑/↓", "选择", "enter", "确定", "r", "刷新")
+		}
+		if a.settingsCursor == settingsItemMode {
+			return keyHints("↑/↓", "选择项目", "←/→", "切换播放模式", "enter", "切换", "r", "刷新")
+		}
+		return keyHints("↑/↓", "选择项目", "enter", "清空（需再确认）", "r", "刷新", "space", "播放/暂停")
 	}
 	// 播放中优先显示控制键与播放页入口。
 	if a.tab == TabSearch && a.searchShowingSuggestions() {
@@ -1101,6 +1174,11 @@ func (a *App) viewHelp(w, h int) string {
 		{"esc / q", "返回上一步 / 退出（ctrl+c 同 q）"},
 		{"/ / o / O", "聚焦搜索框 / 切换搜索排序字段与方向"},
 		{"s / r", "选择音乐源 / 刷新当前列表"},
+		{"来源列表", "标有「无推荐 / 无榜单 / 仅搜索」的平台确认后会转到搜索页并使用该来源"},
+		{"设置页", "↑/↓ 选项 · ←/→ 或 enter 切换播放模式 · enter 清空缓存需再次确认 · esc 取消 · space 播放/暂停"},
+		{"/ （歌单栏）", "过滤歌单：输入歌单名/作者关键词，esc 清空退出"},
+		{"f （歌单栏）", "收藏并置顶 / 取消收藏当前歌单（跨来源全局置顶）"},
+		{"u", "账号登录：网易云 / QQ 音乐 / 酷狗 / 哔哩哔哩扫码登录"},
 		{"d / c / e / ?", "删除历史或取消收藏 / 清空历史 / 失败原因 / 帮助"},
 		{"ctrl+l / 鼠标", "清屏重绘 / 点选 · 滚轮 · 拖进度条 · 双击进详情"},
 	}
@@ -1117,7 +1195,7 @@ func (a *App) viewHelp(w, h int) string {
 		key := styleKeyCap.Render(" " + padRight(entry[0], keyW) + " ")
 		lines = append(lines, key+" "+styleText.Render(entry[1]))
 	}
-	lines = append(lines, styleFaint.Render("当前封面渲染："+a.imgProto.label()+"（--image kitty/quadrant/off 可切换）"))
+	lines = append(lines, styleFaint.Render("当前封面渲染："+a.imgProto.label()+"（--image kitty/iterm2/sixel/quadrant/off 可切换）"))
 
 	box := overlayBox(styleAccent, lines, w, h)
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
